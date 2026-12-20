@@ -1,0 +1,12 @@
+% !TEX program = xelatex
+% 编译: xelatex main.tex 两遍 (第二遍生成交叉引用)
+\documentclass[openany,zihao=5,fontset=none]{ctexbook}
+\usepackage{notes}
+% \hidetocheck  % 定稿时取消注释, 隐藏所有 [待核] 标记
+
+\begin{document}
+\mainmatter
+% 每讲一个文件, 按顺序加入
+\include{chapters/lec01}
+
+\end{document}

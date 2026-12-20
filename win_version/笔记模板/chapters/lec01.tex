@@ -1,0 +1,61 @@
+% 示例讲: 演示各环境与排版约定, 正式使用时替换为实际内容
+\chapter{示例讲标题}\label{ch:lec01}
+
+本讲用一个简单的话题演示模板中各环境的写法. 正文用成段的叙述, 条理靠节与小节的结构来体现, 而不是一条条罗列.
+
+\section{凸集}
+
+\begin{definition}{凸集}{convexset}
+设 $C\subseteq\R^n$. 若对任意 $x,y\in C$ 及 $\theta\in[0,1]$ 都有 $\theta x+(1-\theta)y\in C$, 则称 $C$ 为\textbf{凸集}.
+\end{definition}
+
+直观地说, 凸集中任意两点的连线仍在集合内. 由定义 \ref{def:convexset} 可以直接验证, 任意多个凸集的交仍是凸集, 这一性质在判断可行域的凸性时经常用到.
+
+\begin{proposition}{凸集的交}{intersect}
+若 $\{C_i\}_{i\in I}$ 均为凸集, 则 $\bigcap_{i\in I}C_i$ 是凸集.
+\end{proposition}
+
+\begin{proof}
+任取 $x,y\in\bigcap_i C_i$ 与 $\theta\in[0,1]$. 对每个 $i$, 由 $C_i$ 的凸性有 $\theta x+(1-\theta)y\in C_i$, 因此它属于交集.
+\end{proof}
+
+\begin{example}{半空间与多面体}{polyhedron}
+半空间 $\{x: a^\top x\le b\}$ 是凸集, 因此由命题 \ref{prop:intersect}, 多面体 $\{x: Ax\le b\}$ 作为有限个半空间的交也是凸集.
+\end{example}
+
+\begin{remark}
+凸集的并一般不是凸集, 例如 $\R$ 中的 $[0,1]\cup[2,3]$.
+\end{remark}
+
+\section{优化问题与算法的排版}
+
+优化问题统一写成如下形式:
+\[
+\begin{aligned}
+\min_x\quad & f(x)\\
+\st\quad & Ax=b,\quad x\ge 0.
+\end{aligned}
+\]
+
+\begin{theorem}{梯度法的收敛速度}{gdrate}
+设 $f$ 凸且梯度 $L$-Lipschitz 连续, 取步长 $\alpha=L^{-1}$, 则
+\[
+f(x^k)-f^*\le\frac{L\|x^0-x^*\|^2}{2k}.
+\]
+\end{theorem}
+
+\begin{algo}{梯度下降法}{gd}
+\begin{algorithmic}[1]
+\Require 初始点 $x^0$, 步长 $\alpha>0$
+\Ensure 近似解 $x^k$
+\For{$k=0,1,2,\dots$}
+  \State $x^{k+1}=x^k-\alpha\nabla f(x^k)$
+\EndFor
+\end{algorithmic}
+\end{algo}
+
+若材料有不清楚的地方, 不要自行猜测, 而是标出来留待核对, 例如这里的常数\tocheck{回放中听不清是 $2k$ 还是 $k$, 课件无此式}.
+
+\subsection*{本讲小结}
+
+本讲介绍了凸集的定义与基本性质, 并以梯度下降法为例展示了定理与算法环境的写法. 小结写成几段连贯的文字, 回顾本讲的主线, 而不是列表.
