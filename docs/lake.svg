@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%">
+  <defs>
+    <filter id="paper" x="-15%" y="-40%" width="130%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dy="-3" dx="2" stdDeviation="5" flood-color="#204c3d" flood-opacity=".10"/>
+    </filter>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#e2efe6"/>
+      <stop offset="1" stop-color="#c2ded2"/>
+    </linearGradient>
+    <linearGradient id="bank" x2=".4" y2="1">
+      <stop stop-color="#629c84"/>
+      <stop offset="1" stop-color="#397965"/>
+    </linearGradient>
+    <path id="bird" d="M0 0Q11-3 18 5Q24-5 39-6Q25-2 19 10Q11 2 0 0Z"/>
+    <path id="tree" d="M-2 0v-11c-19-1-22-14-16-24 4-7 4-29 18-29 14 0 15 19 19 29 5 14-4 23-17 24V0Z"/>
+  </defs>
+
+  <!-- Keep the horizon fluid and the silhouettes in proportion. -->
+  <svg width="35%" x="65%" height="40%" viewBox="0 0 525 192" preserveAspectRatio="xMidYMax meet">
+    <circle cx="140" cy="143" r="49" fill="#f2bd81"/>
+  </svg>
+  <svg width="40%" height="24%" viewBox="0 0 600 115" preserveAspectRatio="xMidYMax meet">
+    <g fill="#538174">
+      <use xlink:href="#bird" transform="translate(263 90) rotate(8) scale(.81)"/>
+      <use xlink:href="#bird" transform="translate(309 67) rotate(-7) scale(.6)"/>
+      <use xlink:href="#bird" transform="translate(335 94) scale(.43)"/>
+    </g>
+  </svg>
+  <svg width="100%" height="100%" viewBox="0 0 1500 480" preserveAspectRatio="none">
+    <path fill="#e6eee1" filter="url(#paper)" d="M-10 195Q90 137 195 178T393 221C520 211 543 282 693 280C873 280 927 181 1102 191S1330 114 1510 128V405H-10Z"/>
+    <path fill="#d0e4d6" filter="url(#paper)" d="M-10 158C172 151 245 295 466 277C614 265 678 324 857 287C983 260 977 239 1109 239C1283 239 1302 137 1510 201V400H-10Z"/>
+    <path fill="#b3d5c6" filter="url(#paper)" d="M-10 223Q122 191 291 269T699 318Q839 292 968 299C1195 308 1310 200 1510 223V415H-10Z"/>
+    <path fill="url(#water)" d="M0 321H1500V480H0Z"/>
+    <g fill="#fafbf2" opacity=".83">
+      <path d="M503 340h189l-9 3H506ZM893 354h-96l5 3h87ZM769 385H573l10 4h181ZM854 421h170l-15 5H842ZM453 444h180l-9 4H460Z"/>
+    </g>
+  </svg>
+
+  <svg width="40%" height="72%" viewBox="0 0 600 346" preserveAspectRatio="xMidYMax meet">
+    <g fill="#82ae96" filter="url(#paper)">
+      <use xlink:href="#tree" transform="translate(60 290) scale(1.5)"/>
+      <use xlink:href="#tree" transform="translate(98 285) scale(.94)"/>
+      <use xlink:href="#tree" transform="translate(130 303) scale(1.24)"/>
+      <path d="M0 256Q76 264 168 298C244 325 376 316 433 310Q490 303 534 326H0Z"/>
+    </g>
+    <g fill="#528b77" filter="url(#paper)">
+      <path d="M97 323C175 323 213 250 298 250S417 322 500 322V335H363A65 65 0 0 0 233 335H97Z"/>
+      <path d="M145 309V278h5v31m35-19v-31h5v31m36-23v-25h5v25m39-14v-25h5v25m46 0v-25h5v25m39 14v-25h5v25m36 23v-31h5v31m35 19v-31h5v31"/>
+      <path fill="none" stroke="#528b77" stroke-width="4" stroke-linecap="round" d="M124 297C196 276 221 234 298 234S407 279 475 297"/>
+      <path d="M382 342Q435 318 480 322T563 342Z"/>
+    </g>
+  </svg>
+
+  <svg x="65%" width="35%" height="65%" viewBox="0 0 525 312" preserveAspectRatio="xMidYMax meet">
+    <g fill="#82ae96">
+      <use xlink:href="#tree" transform="translate(373 305) scale(1.2)"/>
+      <use xlink:href="#tree" transform="translate(414 301) scale(1.83)"/>
+      <use xlink:href="#tree" transform="translate(463 289) scale(1.18)"/>
+      <use xlink:href="#tree" transform="translate(199 315) scale(.77)"/>
+    </g>
+  </svg>
+  <svg width="100%" height="100%" viewBox="0 0 1500 480" preserveAspectRatio="none">
+    <g filter="url(#paper)">
+      <path fill="#83b59e" d="M1510 233C1414 227 1379 289 1285 289C1149 289 1128 341 968 341H1510Z"/>
+      <path fill="#68a18c" d="M-10 261C148 263 151 341 300 350Q394 356 426 377H-10Z"/>
+    </g>
+    <path fill="#58927c" filter="url(#paper)" d="M1510 270Q1425 260 1310 338C1229 394 1154 349 1053 393L1510 397Z"/>
+    <path fill="url(#bank)" filter="url(#paper)" d="M-10 302C136 304 215 406 392 417Q557 428 663 490H-10Z"/>
+    <path fill="#377664" filter="url(#paper)" d="M1510 343C1350 333 1363 405 1189 426Q1017 446 926 490H1510Z"/>
+    <path fill="#255e50" filter="url(#paper)" d="M-10 386C136 386 161 462 344 490H-10ZM1510 405Q1460 388 1362 447T1200 490H1510Z"/>
+  </svg>
+</svg>

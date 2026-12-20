@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafaf5">
+  <meta name="description" content="下载 macOS 版芥子听课，从课程录像中提取板书和幻灯片，将课堂语音转为文字。">
+  <title>芥子听课 · macOS 版下载</title>
+  <link rel="icon" href="./icon.png" type="image/png">
+  <style>
+    :root {
+      --ink: #173d33;
+      --green: #1f6b52;
+      --muted: #526960;
+      --paper: #fafaf5;
+      color-scheme: light;
+      color: var(--ink);
+      background: var(--paper);
+      font: 100%/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body, h2, p { margin: 0; }
+    a, button {
+      color: inherit;
+      font: inherit;
+      text-decoration: none;
+      transition: background-color .18s, color .18s, box-shadow .18s, transform .18s;
+    }
+    button { padding: 0; border: 0; background: none; cursor: pointer; }
+    :focus-visible { outline: 3px solid #529c84; outline-offset: 5px; }
+    .page {
+      --scene: min(52vh, 42vw);
+      --scene: min(52svh, 42vw);
+      position: relative;
+      isolation: isolate;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      min-height: 100svh;
+      background: linear-gradient(#fcfcf8, var(--paper) 60%, #f0f5ed);
+    }
+    .page::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      z-index: -1;
+      height: var(--scene);
+      background: url("./lake.svg") center bottom / 100% 100% no-repeat;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 1.15rem;
+      padding: clamp(1rem, 3vh, 2.25rem) clamp(1.5rem, 5vw, 6rem) 0;
+      color: #36574c;
+      font-size: .9375rem;
+      font-weight: 500;
+    }
+    nav button, nav a {
+      display: inline-flex;
+      align-items: center;
+      gap: .48rem;
+      min-height: 2.75rem;
+    }
+    nav button:hover, nav a:hover { color: #138160; }
+    .divider { height: .95rem; border-left: 1px solid #cbd6cd; }
+    main {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem 1.25rem max(4.5rem, calc(var(--scene) * .53));
+      text-align: center;
+    }
+    .icon {
+      display: block;
+      margin: 0 auto;
+      width: clamp(8rem, min(22vh, 42vw), 13rem);
+      height: auto;
+      filter: drop-shadow(0 6px 8px rgb(33 73 60 / 9%));
+    }
+    h1 {
+      margin: .5rem 0 0;
+      font-size: clamp(1.5rem, min(3.8vh, 5.6vw), 2rem);
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: .08em;
+      text-indent: .08em;
+    }
+    .download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: .7rem;
+      margin-top: clamp(1rem, 3vh, 2rem);
+      min-height: 3.625rem;
+      padding: .85rem 2.15rem;
+      border-radius: 2rem;
+      background: var(--green);
+      color: white;
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: .02em;
+      box-shadow: 0 5px 12px rgb(17 77 56 / 13%);
+    }
+    .download:hover {
+      background: #195c47;
+      box-shadow: 0 8px 16px rgb(17 77 56 / 17%);
+      transform: translateY(-2px);
+    }
+    .download:active { transform: translateY(0); }
+    .details {
+      display: flex;
+      justify-content: center;
+      align-items: baseline;
+      flex-wrap: wrap;
+      margin-top: 1rem;
+      font-size: .9rem;
+      color: var(--muted);
+    }
+    .details span + span::before { content: "·"; margin: 0 .6rem; }
+    dialog {
+      color: var(--ink);
+      background: var(--paper);
+      width: min(28rem, 100% - 2rem);
+      max-height: 88vh;
+      padding: clamp(1.3rem, 5vw, 2rem);
+      border: 0;
+      border-radius: 1.4rem;
+      box-shadow: 0 1rem 5rem rgb(12 55 45 / 17%);
+    }
+    dialog::backdrop { background: rgb(15 47 38 / 32%); }
+    dialog header { display: flex; align-items: center; justify-content: space-between; }
+    h2 { font-size: 1.35rem; }
+    .close {
+      width: 2.625rem;
+      height: 2.625rem;
+      margin: -.375rem;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+    }
+    .close:hover { background: #e3efe6; }
+    dialog p, dialog ol { color: #405d54; margin: 1rem 0 0; }
+    dialog ol { padding-left: 1.45rem; }
+    dialog li { margin-bottom: .75rem; padding-left: .2rem; }
+    dialog li::marker { font-weight: 600; color: var(--green); }
+    dialog a { color: var(--green); text-decoration: underline; text-underline-offset: .18em; }
+    dialog .update { border-top: 1px solid #d9e3dc; padding-top: 1rem; font-size: .92rem; }
+    @media (max-width: 42rem) {
+      .page { --scene: min(65vw, 36vh); }
+      nav { gap: .9rem; font-size: .875rem; }
+      main { padding-bottom: max(5rem, calc(var(--scene) * .82)); }
+      .download { min-height: 3.4rem; font-size: 1.0625rem; }
+      .details { font-size: .85rem; }
+    }
+    @media (max-height: 43rem) {
+      nav { padding-top: .55rem; }
+      main { padding-top: .65rem; }
+      .icon { width: min(22vh, 9rem); }
+      .details { margin-top: .75rem; }
+      .download { min-height: 3.125rem; padding-block: .6rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      a, button { transition: none; }
+      .download:hover { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <nav aria-label="相关链接">
+      <button type="button" aria-haspopup="dialog" aria-controls="install" id="instructions">安装说明</button>
+      <span class="divider" aria-hidden="true"></span>
+      <a href="https://github.com/MightWithin/jiezi-notes" target="_blank" rel="noopener noreferrer">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 .4a12 12 0 0 0-3.8 23.38c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.09-.73.09-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.1-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.12-.3-.54-1.53.12-3.19 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.89.12 3.19.77.84 1.24 1.92 1.24 3.23 0 4.61-2.81 5.62-5.49 5.92.43.38.82 1.11.82 2.24v3.29c0 .32.22.69.83.57A12 12 0 0 0 12 .4Z"/>
+        </svg>
+        GitHub
+      </a>
+    </nav>
+    <main>
+      <div>
+        <img class="icon" src="./icon.png" width="512" height="512" alt="">
+        <h1>芥子听课</h1>
+        <!-- 首次安装固定使用公证 DMG，后续的 Sparkle 更新可能只提供 ZIP。 -->
+        <a class="download" href="https://github.com/MightWithin/jiezi-notes/releases/download/v1.2.0/JieziTingke-1.2.0.dmg"
+           download="JieziTingke-1.2.0.dmg" aria-describedby="requirements">
+          <svg width="22" height="24" viewBox="0 0 24 26" fill="currentColor" aria-hidden="true">
+            <path d="M17.55.6c.12 1.52-.52 3.09-1.41 4.17-1 1.2-2.55 2.04-4.08 1.92-.17-1.48.57-3.08 1.49-4.11A6.02 6.02 0 0 1 17.55.6ZM22.34 18.56a14.58 14.58 0 0 1-1.96 4.04c-1.12 1.61-2.29 3.11-4.11 3.14-1.78.04-2.35-1.02-4.39-1.02-2.04 0-2.67.99-4.35 1.06-1.74.06-3.06-1.74-4.18-3.34-2.27-3.29-4.03-9.32-1.7-13.34 1.16-2 3.23-3.26 5.48-3.3 1.71-.03 3.33 1.16 4.38 1.16 1.04 0 3-1.44 5.06-1.23a6.25 6.25 0 0 1 4.87 2.64c-.13.08-2.89 1.7-2.86 5.05.05 4.01 3.72 5.12 3.76 5.14Z"/>
+          </svg>
+          下载 Mac 版
+        </a>
+        <p class="details" id="requirements"><span>v1.2.0</span><span>macOS 14+</span></p>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="install" aria-labelledby="install-title">
+    <header>
+      <h2 id="install-title">安装说明</h2>
+      <form method="dialog">
+        <button class="close" aria-label="关闭" autofocus>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M5 5l10 10M5 15L15 5"/>
+          </svg>
+        </button>
+      </form>
+    </header>
+    <p>适用于 macOS 14 及以上版本，支持 Apple 芯片和 Intel 处理器。</p>
+    <ol>
+      <li>打开下载的 DMG，将「芥子听课」拖到「应用程序」文件夹。</li>
+      <li>从「应用程序」打开「芥子听课」。如提示未找到 Python，请先安装
+        <a href="https://www.python.org/downloads/macos/" target="_blank" rel="noopener noreferrer">Python 3.9 或更高版本</a>，再重新打开应用。</li>
+      <li>在「设置」的「依赖组件」中安装缺少的组件，然后回到首页添加录像文件夹。</li>
+    </ol>
+    <p class="update">已安装独立版的用户可点击设置页左下角的刷新按钮检查更新。</p>
+  </dialog>
+  <script>
+    const guide = document.getElementById('install');
+    document.getElementById('instructions').addEventListener('click', () => guide.showModal());
+    guide.addEventListener('click', event => {
+      if (event.target !== guide) return;
+      const box = guide.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom) guide.close();
+    });
+  </script>
+</body>
+</html>
