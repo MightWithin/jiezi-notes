@@ -1,0 +1,1170 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>芥子听课</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='white'/%3E%3Cpath d='M10 5H5V10M22 5H27V10M5 22V27H10M27 22V27H22' fill='none' stroke='%231f6b52' stroke-linecap='round' stroke-linejoin='round' stroke-width='2.5'/%3E%3Cpath d='M16 8Q18 14 24 16Q18 18 16 24Q14 18 8 16Q14 14 16 8' fill='%231f6b52'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="themes.css">
+<script>
+const THEMES={green:'墨绿', blue:'海蓝', purple:'藤紫', rose:'豆沙', amber:'琥珀', graphite:'石墨'};
+let theme=new URLSearchParams(location.search).get('theme');
+if(!theme){try{theme=localStorage.getItem('theme')}catch(e){}}
+if(!Object.prototype.hasOwnProperty.call(THEMES,theme)) theme='green';
+const icon=document.querySelector('link[rel="icon"]'), iconTemplate=icon.href;
+function applyTheme(id){
+  theme=id;
+  document.documentElement.dataset.theme=id;
+  const ink=getComputedStyle(document.documentElement).getPropertyValue('--mark-light').trim();
+  icon.href=iconTemplate.replaceAll('%231f6b52',encodeURIComponent(ink));
+}
+applyTheme(theme);
+</script>
+<style>
+:root{--r:14px}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:default}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+button:disabled{cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,.row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.sp{flex:1}
+
+/* 按钮 */
+.btn{height:36px;padding:0 14px;border-radius:10px;background:var(--line2);display:inline-flex;align-items:center;gap:7px;
+  font-weight:500;transition:transform .08s var(--ease),background .15s,filter .15s;white-space:nowrap}
+.btn:enabled:hover{background:color-mix(in srgb,var(--ink) 9%,var(--line2))}
+.btn:enabled:active{transform:scale(.965)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.primary:enabled:hover{background:color-mix(in srgb,var(--ink) 16%,var(--accent))}
+.btn:disabled{opacity:.42}
+.btn.ghost{background:transparent;color:var(--ink2)}
+.btn.ghost:enabled:hover{background:var(--hover);color:var(--ink);filter:none}
+.btn.big{height:44px;padding:0 26px;font-size:16px;border-radius:12px}
+.btn.sm{height:32px;padding:0 11px;font-size:14px;border-radius:9px}
+.btn.danger{color:var(--bad)}
+.segs{display:inline-flex;border-radius:11px;background:var(--line2);padding:3px;gap:2px}
+.segs button{height:30px;padding:0 13px;font-weight:500;color:var(--ink2);border-radius:8px;transition:background .15s,color .15s;white-space:nowrap}
+.segs button:enabled:hover{color:var(--ink);box-shadow:inset 0 0 0 20px var(--hover)}
+.segs button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+
+/* 顶栏 */
+header{display:flex;align-items:center;gap:12px;padding:14px 24px 12px;flex:none}
+header h1{font-size:23px;font-weight:650;margin:0;letter-spacing:.2px}
+.component-alert{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--ink2);height:36px;padding:0 12px;border-radius:10px}
+.component-alert:hover{background:var(--line2)}
+.component-alert i{width:9px;height:9px;border-radius:50%;background:var(--warn)}
+
+
+/* 列表 */
+main{flex:1;min-height:0;overflow:hidden;padding:4px 24px 18px 20px;display:flex;flex-direction:column}
+.folder{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift);overflow:hidden;display:flex;flex-direction:column;min-height:0;flex:0 1 auto}
+.folder>.fhead{flex:none}
+.rows{background:var(--row-base);overflow-y:auto;min-height:0;overscroll-behavior:contain}
+.fhead{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;background:var(--panel2);min-height:56px}
+.fhead{border-bottom:1px solid var(--line2)}
+.fhead .name{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:16px;white-space:nowrap}
+.fhead .path{color:var(--ink3);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.fstat{color:var(--ink3);font-size:14px;white-space:nowrap;margin:0 4px}
+.pop.menu{width:auto;min-width:0;padding:4px;border-radius:10px}
+.menu button{display:flex;align-items:center;width:100%;text-align:left;height:28px;padding:0 10px;border-radius:6px;white-space:nowrap;font-size:15px;line-height:1}
+.menu button.on{color:var(--accent);font-weight:600}
+.menu button.danger{color:var(--bad)}
+.menu button:hover{background:var(--line2)}
+.row{background:var(--row-base);display:grid;grid-template-columns:28px 120px minmax(0,1fr) auto;align-items:center;gap:14px;padding:11px 16px;border-bottom:1px solid var(--line2);
+  transition:background .12s;cursor:pointer}
+.row:last-child{border-bottom:0}
+.row.sel{background:var(--row-selected)}
+.row:is([data-id],[data-l]):not(.off):hover{background:var(--row-hover)}
+.row.sel:not(.off):hover{background:var(--row-selected-hover)}
+.cb{width:22px;height:22px;border-radius:7px;border:1.5px solid var(--ink3);display:grid;place-items:center;transition:all .12s var(--ease);flex:none;background:var(--panel)}
+.cb:is([data-act=all],[data-all]){cursor:pointer}
+.cb:is([data-act=all],[data-all]):hover,.tog.plain:enabled:hover .cb{
+  outline:1.5px solid var(--hover-ring);outline-offset:2px}
+.cb svg{width:14px;height:14px;stroke:var(--accent-ink);stroke-width:3;fill:none;opacity:0;transform:scale(.5);transition:all .14s var(--ease)}
+.on>.cb,.cb.on{background:var(--accent);border-color:var(--accent)}
+.on>.cb svg,.cb.on svg{opacity:1;transform:none}
+.cb.part{background:var(--accent);border-color:var(--accent)} .cb.part svg{display:none}
+.cb.part::after{content:"";width:11px;height:2.5px;border-radius:2px;background:var(--accent-ink)}
+.thumb{width:120px;height:68px;border-radius:8px;background:var(--line2) center/cover no-repeat}
+.title{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title small{font-weight:400;color:var(--ink3);font-size:14px;margin-left:10px}
+.meta{display:flex;min-height:27px;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border-radius:999px;font-size:13px;background:var(--line2);color:var(--ink2);white-space:nowrap}
+.todo{color:var(--ink3);font-size:13px;padding-right:4px}
+.chip.link:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 45%,transparent)}
+.row .chip.ok{background:color-mix(in srgb,var(--ink) 5.5%,transparent)}
+.chip.ok.link:hover{background:var(--accent-soft);color:var(--accent)}
+.chip.bad{background:var(--bad-soft);color:var(--bad)}
+.chip.run{background:var(--accent-soft);color:var(--accent)}
+.chip.link{cursor:pointer;font-weight:550;transition:filter .12s,transform .08s}
+.chip.link::after{content:"›";font-size:15px;margin-left:-1px;opacity:.7}
+.chip.link:active{transform:scale(.96)}
+.acts{display:flex;justify-content:flex-end;gap:2px}
+.duration{color:var(--ink3);font-size:13px;white-space:nowrap}
+.prog{height:5px;margin-top:9px;display:flex;gap:3px}
+.prog span{display:block;height:100%;border-radius:3px;background:var(--line2);flex:1;overflow:hidden}
+.prog b{display:block;height:100%;background:var(--accent-mark);border-radius:3px;transition:width .6s linear;width:0}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent-line);border-top-color:var(--accent);animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* 空状态 */
+.empty{flex:1;display:grid;place-items:center;text-align:center;padding-bottom:8vh}
+.empty .box{max-width:480px}
+.empty .ico{width:76px;height:76px;border-radius:22px;background:var(--accent-soft);display:grid;place-items:center;margin:0 auto 18px}
+.empty h2{margin:0 0 8px;font-size:21px} .empty p{color:var(--ink2);margin:0 0 20px}
+.pathin{display:flex;gap:8px;margin-top:14px}
+input[type=text],input[type=password],textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:100%;user-select:text;-webkit-user-select:text;cursor:text;transition:border-color .15s}
+input[type=text]:hover,textarea:hover{border-color:var(--ink3)}
+textarea{resize:vertical;min-height:64px;line-height:1.5}
+
+/* 底栏 */
+footer{flex:none;display:flex;align-items:center;gap:12px;padding:12px 24px;background:var(--panel);border-top:1px solid var(--line)}
+.flabel{color:var(--ink3);font-size:14px}
+.tog{height:42px;padding:0 14px 0 10px;border-radius:11px;display:inline-flex;align-items:center;gap:9px;font-weight:550;
+  transition:all .14s var(--ease)}
+.tog:not(.plain):enabled:hover{box-shadow:inset 0 0 0 24px var(--hover)} .tog:enabled:active{transform:scale(.97)}
+.tog.on{background:var(--accent-soft);color:var(--accent)}
+.tog.on:not(.plain):enabled:hover{box-shadow:var(--selected-edge)}
+.tog.plain,.tog.plain.on{background:transparent;color:var(--ink);font-weight:500}   /* 设置页和确认窗口里的勾选框：勾上后不加浅色底 */
+.tog .cb{width:19px;height:19px;border-radius:6px}
+.tog small{font-weight:400;color:var(--ink3);font-size:13px} .tog.on small{color:inherit;opacity:.8}
+.summary{color:var(--ink2);font-size:14px}
+.overall{width:170px;height:7px;border-radius:4px;background:var(--line2);overflow:hidden}
+.overall b{display:block;height:100%;background:var(--accent-mark);transition:width .6s linear;border-radius:4px}
+
+/* 弹层 */
+.scrim{position:fixed;inset:0;background:rgba(15,18,16,.45);display:grid;place-items:center;z-index:20;opacity:0;pointer-events:none;transition:opacity .16s}
+.scrim.show{opacity:1;pointer-events:auto}
+.modal{background:var(--panel);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);width:min(660px,92vw);max-height:88vh;display:flex;flex-direction:column;
+  transform:translateY(10px) scale(.985);transition:transform .2s var(--ease);overflow:hidden}
+.scrim.show .modal{transform:none}
+.modal.wide{width:min(1320px,96vw);height:94vh;max-height:none}
+.modal:has(#capture-options){width:min(460px,94vw)}
+.modal:has(#capture-options) .mfoot{flex-wrap:wrap}
+.mhead{padding:16px 22px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap} .mhead h3{margin:0;font-size:18px}
+.mbody{padding:4px 22px 16px;overflow:auto;flex:1} .mbody p{margin:8px 0;color:var(--ink2)}
+.mfoot{padding:14px 22px 18px;display:flex;gap:10px;justify-content:flex-end;border-top:1px solid var(--line2)}
+.field{margin:14px 0} .field label{display:block;font-weight:600;margin-bottom:6px} .field .hint{color:var(--ink3);font-size:13px;font-weight:400}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 13px;font-size:14px;margin:10px 0}
+iframe{border:0;width:100%;height:100%;background:#fff}
+.pop{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);padding:16px;width:330px;
+  opacity:0;transform:translateY(-4px) scale(.97);pointer-events:none;visibility:hidden;transition:opacity .13s,transform .16s var(--ease),visibility 0s .16s}
+.pop.show{opacity:1;transform:none;pointer-events:auto;visibility:visible;transition:opacity .13s,transform .16s var(--ease),visibility 0s}
+.pop h4{margin:0 0 4px;font-size:15px} .pop .hint{color:var(--ink2);font-size:14px;margin-bottom:12px}
+#toast{position:fixed;left:50%;bottom:92px;transform:translate(-50%,12px);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:11px;font-size:15px;
+  opacity:0;transition:all .2s var(--ease);pointer-events:none;z-index:60;max-width:80vw}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* 查看板书、时间轴 */
+.vbody{flex:1;min-height:0;overflow:auto;background:var(--bg);padding:16px 22px 28px;border-top:1px solid var(--line2)}
+.shot{background:var(--panel);border-radius:14px;box-shadow:0 1px 2px rgba(20,24,22,.06);padding:12px 14px 14px;margin:0 auto 16px;max-width:1240px}
+.shot .h{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:9px}
+.shot .t{font-size:17px;font-weight:650}
+.shot .d{color:var(--ink3);font-size:13px}
+.shot img{width:100%;display:block;border-radius:9px;cursor:zoom-in;background:var(--line2);min-height:60px}
+.shot .second{margin:12px 0 7px;color:var(--ink2);font-size:14px}
+.doc{max-width:860px;margin:0 auto;user-select:text;-webkit-user-select:text;cursor:text;font-size:16px;line-height:1.85}
+.doc h2{font-size:20px;margin:6px 0 10px} .doc p{margin:9px 0}
+.doc .lead{color:var(--ink3);font-size:14px}
+.doc time{font-weight:600;color:var(--accent);margin-right:8px;font-size:14px}
+.doc figure{margin:16px 0;background:var(--panel);border-radius:12px;padding:10px;box-shadow:0 1px 2px rgba(20,24,22,.06)}
+.doc figure img{width:100%;display:block;border-radius:7px;cursor:zoom-in}
+.doc figcaption{color:var(--ink3);font-size:13px;margin-top:7px}
+#lb{position:fixed;inset:0;background:rgba(8,10,9,.93);z-index:50;display:none;place-items:center}
+#lb.show{display:grid}
+#lb img{max-width:96vw;max-height:88vh;border-radius:6px;cursor:zoom-out}
+#lb .cap{position:fixed;left:0;right:0;bottom:14px;text-align:center;color:#e8ebe8;font-size:15px}
+#lb button{position:fixed;top:50%;transform:translateY(-50%);width:52px;height:76px;border-radius:12px;color:#fff;font-size:30px;background:rgba(255,255,255,.1)}
+#lb button:hover{background:rgba(255,255,255,.22)}
+#lb .pv{left:14px} #lb .nx{right:14px}
+#lb .x{top:14px;right:14px;transform:none;width:44px;height:44px;font-size:22px}
+.shot.drop{opacity:.55}
+.shot .h .btn.sm{height:30px}
+.pair{display:grid;gap:12px}
+.pair.talk{grid-template-columns:minmax(0,1fr) 350px}
+.said{position:relative;min-height:170px}
+.said>div{position:absolute;inset:0;overflow:auto;border-radius:9px;padding:9px 13px;background:var(--panel2);
+  user-select:text;-webkit-user-select:text;cursor:text;font-size:14px;line-height:1.75}
+.said p{margin:0 0 9px} .said .none{color:var(--ink3)}
+.ts{color:var(--accent);font-weight:600;font-size:13px;margin-right:7px;font-variant-numeric:tabular-nums;cursor:pointer}
+.ts:hover{text-decoration:underline}
+@media (max-width:1050px){.pair.talk{grid-template-columns:1fr} .said{min-height:0} .said>div{position:static;max-height:240px}}
+#vp{position:fixed;inset:0;background:rgba(8,10,9,.93);z-index:55;display:none;place-items:center;align-content:center;gap:12px}
+#vp.show{display:grid}
+#vp video{max-width:94vw;max-height:80vh;border-radius:8px;background:#000}
+#vp .cap{color:#e8ebe8;font-size:15px;text-align:center}
+#vp .x{position:fixed;top:14px;right:14px;width:44px;height:44px;border-radius:12px;color:#fff;font-size:22px;background:rgba(255,255,255,.1)}
+#vp .x:hover{background:rgba(255,255,255,.22)}
+.rmsg{white-space:pre-wrap;color:var(--ink2);line-height:1.7;user-select:text;-webkit-user-select:text}
+.rwait{display:flex;align-items:center;gap:10px;color:var(--ink2);padding:26px 4px}
+.dlrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;padding:11px 14px 11px 16px;border-bottom:1px solid var(--line2)}
+.dlrow:last-child{border-bottom:0}
+/* 标签页 */
+.tabs{background:none;padding:0;gap:4px}
+.tabs button{width:40px;height:36px;padding:0;display:inline-grid;place-items:center;position:relative;border-radius:10px;color:var(--ink3)}
+.tabs button:enabled:hover{background:var(--hover);color:var(--ink)}
+.tabs button.on{background:var(--accent-soft);box-shadow:none;color:var(--accent)}
+.tabs button.on:enabled:hover{background:var(--accent-soft);color:var(--accent);box-shadow:var(--selected-edge)}
+.tabs button svg{width:20px;height:20px}
+.tabs b{display:none;place-items:center;position:absolute;top:-3px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:600}
+.tabs b.show{display:inline-grid}
+.page{flex:1;min-height:0;display:none}
+.page.on{display:flex}
+#p-work,#p-dl{flex-direction:column}
+.split{flex:1;min-height:0;display:flex}
+.col{flex:1;min-width:0;display:flex;flex-direction:column}
+/* 左栏：回放处理页选文件夹，下载回放页选课程 */
+.side{width:268px;flex:none;overflow:auto;padding:4px 4px 18px 24px;display:flex;flex-direction:column;gap:4px}
+.sitem{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:11px;transition:background .12s;flex:none}
+.sitem:enabled:hover{background:var(--hover)}
+.sitem.on{background:var(--panel);box-shadow:inset 0 0 0 1px var(--line),var(--lift)}
+.sitem.on:enabled:hover{background:var(--panel);box-shadow:var(--selected-edge),var(--lift)}
+.sitem .n{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.sitem .n>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.sitem .s{display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:13px;margin-top:3px}
+.sitem .s>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sitem.wrap .n>span{white-space:normal;line-height:1.35}
+.sitem.wrap .s:empty,.sitem.wrap .s>span:empty{display:none}
+.side input[type=text]{height:34px;padding:0 12px;font-size:14px;border-color:transparent;background:var(--line2);flex:none}
+.side input[type=text]:hover{border-color:transparent} .side input[type=text]:focus{background:var(--panel)}
+#rleft{overflow:hidden}
+/* 图标按钮、下拉按钮：和搜索框同一个高度、同一种底色 */
+.ibtn{width:34px;height:34px;border-radius:10px;background:var(--line2);display:grid;place-items:center;color:var(--ink2);flex:none;transition:background .15s,color .15s,transform .08s var(--ease)}
+.ibtn:enabled:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,var(--line2))} .ibtn:enabled:active{transform:scale(.94)}
+.ibtn.ghost{background:transparent} .ibtn.ghost:enabled:hover{background:var(--line);filter:none}
+.dd{flex:1;min-width:0;height:34px;padding:0 11px 0 12px;border-radius:10px;background:var(--line2);display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:15px;font-weight:500;transition:filter .15s}
+.dd:enabled:hover{background:color-mix(in srgb,var(--ink) 9%,var(--line2))} .dd span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .dd svg{transform:rotate(90deg);color:var(--ink3);flex:none}
+.srow{display:flex;gap:6px;margin:0 0 6px;flex:none}
+.side.busy{opacity:.5;pointer-events:none;transition:opacity .2s}
+.sitem:focus-visible{outline-offset:-2px}
+.cb.dash{background:var(--line2);border-color:var(--line2)} .cb.dash::after{content:"";width:10px;height:2.5px;border-radius:2px;background:var(--ink3)}
+.fdot{width:8px;height:8px;border-radius:50%;background:var(--bad);flex:none}
+footer .btn,footer .tog{height:40px;border-radius:11px;font-size:15px}
+footer .btn.primary{padding:0 22px;font-weight:600}
+@keyframes pgin{from{opacity:0;transform:translateY(5px)}}
+.page.on{animation:pgin .2s var(--ease)} .fadein{animation:pgin .2s var(--ease)}
+#rl{display:flex;flex-direction:column;gap:4px;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.snone{color:var(--ink3);font-size:14px;padding:10px 12px}
+.sitem .s em{font-style:normal;font-weight:550;font-size:13px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:1px 8px;white-space:nowrap}
+/* 下载回放页：右边和视频列表同一种卡片，课次一节一行 */
+.row.lrow{grid-template-columns:28px minmax(0,1fr) auto;min-height:52px}
+.row.lrow.day{min-height:62px} .title.two{display:flex;flex-direction:column;gap:2px} .title.two small{margin-left:0;font-weight:400;font-size:13px;color:var(--ink3)}
+#rfoot.byday .flabel,#rfoot.byday #rf,#rfoot.byday #rpick{display:none}
+.cals{display:flex;flex-direction:column;gap:8px;flex:none}
+.cal{background:var(--panel);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);padding:6px 8px}
+.cald{display:grid;grid-template-columns:repeat(7,1fr)}
+.cald button{display:flex;align-items:center;justify-content:center;font-size:13px;font-variant-numeric:tabular-nums;border-radius:8px;margin:1px 2px;height:29px}
+.cald button:hover{background:var(--line2)} .cald button.out{color:var(--ink3);opacity:.6}
+.cald button.today{color:var(--accent);font-weight:650;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent)}
+.cald button.on{background:var(--accent);color:var(--accent-ink,#fff);font-weight:650;opacity:1;box-shadow:none}
+.cald button.on:enabled:hover{background:color-mix(in srgb,var(--ink) 16%,var(--accent))}
+.row.lrow.off{cursor:default;color:var(--ink3)} .row.lrow.off .title{font-weight:500}
+#rjobs{flex:none;max-height:45%;display:flex;flex-direction:column;min-height:0}
+#rjobs .folder{margin-bottom:14px}
+#rjobs .folder>div:last-child{overflow-y:auto;min-height:0}
+#rp{flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
+.rbox{max-width:560px;padding:34px 6px}
+#p-dl.login-required #rleft,#p-dl.login-required #rjobs{display:none}
+#p-dl.login-required #rmain{padding-left:24px;padding-right:24px}
+#p-dl.login-required #rp{flex:1;align-items:center;justify-content:center;padding-bottom:40px}
+#p-dl.login-required .rbox{text-align:center}
+#p-dl.login-required .rbtns{justify-content:center}
+.rpath{color:var(--ink2);font-size:14px;max-width:38vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.rhint{color:var(--ink2);margin:8px 0}
+.rbtns{display:flex;gap:10px;margin-top:14px}
+#rfoot[hidden]{display:none}
+/* 设置页 */
+.swatches{display:flex;align-items:center;gap:7px;margin-left:-4px}
+.swatch{display:grid;place-items:center;width:32px;height:32px;min-width:28px;border-radius:50%}
+.swatch i{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:color-mix(in srgb,var(--accent-mark) 22%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent-mark) 30%,transparent)}
+.swatch svg{width:13px;height:13px;stroke-width:2.8;fill:none;stroke:var(--accent-ink);visibility:hidden}
+.swatch:enabled:hover i{outline:1.5px solid color-mix(in srgb,var(--accent-mark) 65%,transparent);outline-offset:2px}
+.swatch[aria-pressed=true] i{background:var(--accent-mark);box-shadow:none}
+.swatch[aria-pressed=true] svg{visibility:visible}
+
+/* 左边一列是分组名，右边的控件和说明在同一条起始线上。 */
+#p-set{position:relative;flex-direction:column}
+#p-set [hidden]{display:none}
+.set-nav{display:flex;width:min(800px,100% - 48px);margin:0 auto 10px;gap:6px}
+.set-nav [aria-pressed=true]{color:var(--ink);background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+#app-version{color:var(--ink3);font-size:12px;font-weight:400}
+#app-version:empty{display:none}
+#guide-frame{flex:1;min-height:0;align-self:center;width:min(940px,100% - 32px);margin-bottom:18px;
+  border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift);background:var(--panel)}
+@media(max-width:960px){#p-set{padding-bottom:56px}}
+.setwrap{flex:1;min-width:0;overflow:auto;padding:0 24px 18px}
+.setcol{max-width:800px;margin:0 auto;padding:20px 24px;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r);box-shadow:var(--lift);font-size:14px}
+.setcol section+section{border-top:1px solid var(--line2);margin-top:16px;padding-top:16px}
+.setting{display:grid;grid-template-columns:112px minmax(0,1fr);gap:16px;align-items:start}
+.setting+.setting{margin-top:12px}
+.setting h4{margin:0;line-height:32px;font-weight:600;font-size:15px}
+.set-actions{display:flex;gap:14px;align-items:center;min-width:0}
+.set-actions>.btn:first-child{width:110px;justify-content:center;flex:none}
+.set-actions>.set-note{margin-left:auto;text-align:right;min-width:0}
+.set-note,.component-detail,.component-ok,.checks .tog.plain small{color:var(--ink3);font-size:13px;font-weight:400;opacity:1}
+.set-note,.component-detail{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.checks{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.checks .tog.plain{padding:0;height:auto;min-height:32px;gap:8px;text-align:left}
+.checks .tog.plain .cb{width:17px;height:17px;border-radius:5px}
+.checks .tog.plain:has(small){width:100%;display:grid;grid-template-columns:auto auto minmax(0,1fr);transform:none}
+.checks .tog.plain small{text-align:right}
+#refresh-local{position:absolute;left:20px;bottom:12px;width:38px;height:40px;color:var(--ink2);background:transparent}
+#refresh-local:hover:enabled{color:var(--accent);background:var(--accent-soft);filter:none}
+#refresh-local svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#refresh-local:disabled{cursor:default;opacity:.6}
+#refresh-local:disabled svg{animation:sp 1s linear infinite}
+.license-link{display:block;width:fit-content;margin:12px 0 0 auto;color:var(--ink3);font-size:13px;text-decoration:none}
+.license-link:hover{color:var(--accent);text-decoration:underline}
+#component-panel{min-width:0;display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
+#component-panel>.set-note{line-height:32px}
+.component-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:20px 18px;gap:2px 12px;align-items:center;padding:6px 0}
+.component-name{font-weight:500}
+.component-detail{grid-column:1;grid-row:2}
+.component-row>:last-child{grid-column:2;grid-row:1/-1}
+.component-error{color:var(--bad)}
+@media(max-width:720px){
+  .setwrap{padding-inline:12px}
+  .setcol{padding:16px}
+  .setting{grid-template-columns:minmax(0,1fr);gap:6px}
+}
+@media(max-width:500px){
+  .set-actions{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;justify-items:start}
+  .set-actions .set-note{grid-column:1/-1;grid-row:2;max-width:100%}
+  .checks .tog.plain:has(small){row-gap:2px;padding-block:4px}
+  .checks .tog.plain small{grid-column:1/-1}
+}
+/* 原生窗口里只用来看板书 / 时间轴 / 转写稿时：别的都不显示，查看页铺满窗口 */
+body.embedv header,body.embedv .page{display:none!important}
+body.embedv .scrim{background:var(--bg);transition:none}
+body.embedv .modal.wide{width:100vw;height:100vh;border-radius:0;box-shadow:none;transform:none;transition:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:1.6s!important}}
+</style></head>
+<body>
+<script>if(/[?&]view=/.test(location.search))document.body.classList.add('embedv')   // 只显示一个查看页时，主界面的外框从一开始就不画出来（否则页面数据到之前会先闪一下主界面）</script>
+<header>
+  <h1>芥子听课</h1>
+  <div class="sp"></div>
+  <button class="component-alert" id="compdot" title="前往设置页的“依赖组件”" style="display:none"><i></i><span>部分功能组件尚未安装</span></button>
+  <span class="segs tabs" id="tabs"><button data-tab="work" class="on" title="主页：截取关键帧、语音转文字" aria-label="主页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7M6 9.5V20h4.5v-5.5h3V20H18V9.5"/></svg></button><button data-tab="dl" title="从教学网下载回放" aria-label="下载回放"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg><b id="dln"></b></button><button data-tab="set" title="设置" aria-label="设置"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="6.1"/><circle cx="12" cy="12" r="8.4" stroke-width="2.6" stroke-dasharray="3.3 3.297" stroke-linecap="butt"/></svg></button></span>
+</header>
+<div class="page on" id="p-work">
+  <div class="split">
+    <aside class="side" id="side" style="display:none"></aside>
+    <div class="col">
+      <main id="main"></main>
+    </div>
+  </div>
+  <footer id="foot">
+    <button class="tog on" id="tb" title="在擦除前截取完整板书；幻灯片每页保存一张"><span class="cb on"><svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg></span>截取关键帧</button>
+    <button class="tog" id="tt" title="将音频上传至阿里云百炼转为文字"><span class="cb"><svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg></span>语音转文字</button>
+    <button class="tog" id="redo" title="重截所选视频的关键帧，原有结果改名保留"><span class="cb"><svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg></span>重截关键帧</button>
+    <div class="sp"></div>
+    <div class="summary num" id="sum"></div>
+    <div class="overall" id="ov" style="display:none"><b></b></div>
+    <button class="btn ghost danger" id="stop" style="display:none">全部取消</button>
+    <button class="btn primary" id="go" disabled>开始</button>
+  </footer>
+</div>
+<div class="page login-required" id="p-dl">
+  <div class="split">
+    <aside class="side" id="rleft"></aside>
+    <div class="col"><main id="rmain"><div id="rjobs"></div><div id="rp"></div></main></div>
+  </div>
+  <footer id="rfoot" hidden>
+    <span class="flabel">保存到</span><span class="rpath" id="rf"></span><button class="btn" id="rpick"></button>
+    <div class="sp"></div>
+    <div class="summary" id="rsum"></div>
+    <button class="btn primary" id="rgo" disabled>下载</button>
+  </footer>
+</div>
+<div class="page" id="p-set">
+  <nav class="set-nav" aria-label="设置页">
+    <button class="btn sm ghost" id="show-options" aria-pressed="true">设置<span class="num" id="app-version"><!--APP_VERSION--></span></button>
+    <button class="btn sm ghost" id="show-guide" aria-pressed="false">使用说明</button>
+  </nav>
+  <div class="setwrap" id="setp"></div>
+  <iframe id="guide-frame" title="使用说明" hidden></iframe>
+  <button class="ibtn" id="refresh-local" aria-label="刷新视频列表和依赖组件" title="刷新视频列表和依赖组件">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5.5a8 8 0 1 0 4 7M12.5 2l3.5 3.5L12.5 9"/></svg>
+  </button>
+</div>
+
+<div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
+<div class="scrim" id="scrim2" style="z-index:60"><div class="modal" id="modal2" style="width:min(460px,92vw)"></div></div>
+<div id="lb"><img alt=""><div class="cap"></div><button class="pv" title="上一张（←）">‹</button><button class="nx" title="下一张（→）">›</button><button class="x" title="关闭（Esc）">✕</button></div>
+<div id="vp"><video controls playsinline></video><div class="cap"></div><button class="x" title="关闭（Esc）">✕</button></div>
+<div class="pop" id="pop"></div>
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CHECK='<svg viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7"/></svg>';
+const DOTS='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
+const CHEV='<svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const EV=new URLSearchParams(location.search), EMBEDV=EV.get('view'); let embedOpened=false; if(EMBEDV) document.body.classList.add('embedv');
+let S=null, sel=new Set(), opt={board:true,trans:false,redo:false}, lastSig='', lastClicked=null, touched=false;
+let tab='work', cur=null, knownF=null, pendingAdd=false, lastDl=null, lastSet='', lastSel=''; try{cur=localStorage.getItem('cur')}catch(e){}   // cur：左栏里选中的文件夹
+const saveCur=()=>{try{localStorage.setItem('cur',cur||'')}catch(e){}};
+
+const REPLAY_BRIDGE_TOKEN='__TEACHING_BRIDGE_TOKEN__';
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Notes-Replay-Token':REPLAY_BRIDGE_TOKEN},body:JSON.stringify(b||{})}).then(r=>r.json()).then(d=>{if(d&&d.component_missing)toast(d.error||'请先在“设置 → 依赖组件”中安装所需组件');return d});
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),3200)}
+const dur=s=>{if(!s)return '';if(s<60)return `${Math.max(1,Math.round(s))} 秒`;const t=Math.round(s/60),h=Math.floor(t/60),m=t%60;return h?(m?`${h} 小时 ${m} 分`:`${h} 小时`):`${m} 分钟`};   // 先凑成整分钟再拆，免得出现“1 小时 60 分”
+const clock=t=>{t=Math.round(t);const p=n=>String(n).padStart(2,'0');return p(Math.floor(t/3600))+':'+p(Math.floor(t%3600/60))+':'+p(t%60)};
+const base=p=>p.replace(/\/+$/,'').split('/').pop();
+const fname=f=>{const a=f.replace(/\/+$/,'').split('/');return a.length>1&&S.folders.filter(x=>base(x)===base(f)).length>1?a.slice(-2).join(' / '):base(f)};
+function nice(v){ // 显示日期和节次，课程名单独显示
+  const m=v.stem.match(/^(.*?)[_ ](\d{4})-(\d{2})-(\d{2})[_ ]?(.*)$/);
+  return m?{t:`${m[3]}-${m[4]}`+(m[5]?'_'+m[5]:''),c:m[1],d:`${m[3]}-${m[4]}`}:{t:v.stem,c:'',d:v.stem};
+}
+const jobsOf=id=>S.jobs.filter(j=>j.vid===id);
+const failed=v=>['board','trans'].some(k=>{const j=jobsOf(v.id).filter(j=>j.kind===k).pop();return j&&j.status==='failed'});
+const vidsOf=f=>S.videos.filter(v=>v.folder===f).reverse();        // 一个文件夹里的视频，最新的在最上面
+const shown=()=>vidsOf(cur);     // 右边正显示的那些
+const live=j=>j.status==='queued'||j.status==='running';
+const V=id=>S.videos.find(v=>v.id===id);
+
+async function poll(){
+  let since=-1;
+  for(;;){
+    try{const r=await fetch('/app/state?since='+since);S=await r.json();since=S.version;render()}
+    catch(e){await new Promise(r=>setTimeout(r,800))}
+  }
+}
+
+function chipBoard(v){
+  const j=jobsOf(v.id).filter(j=>j.kind==='board').pop();
+  if(j&&live(j)) return `<span class="chip run">${j.status==='queued'?'截取 · 排队中':'<i class="spin"></i>截取 · <span data-msg="'+j.id+'">'+esc(j.msg)+'</span>'}</span>`;
+  if(j&&j.status==='failed') return `<span class="chip bad link" data-act="log" data-kind="board" title="${esc(j.msg)}">截取失败 · 查看日志</span>`;
+  if(v.board.done) return `<span class="chip ok link" data-act="view" title="板书 ${v.board.boards} 张，幻灯片 ${v.board.slides} 张。点击查看">图片 ${v.board.boards+v.board.slides} 张</span>`
+;
+  return `<span class="todo">未截取</span>`;
+}
+function chipTrans(v){
+  const j=jobsOf(v.id).filter(j=>j.kind==='trans').pop();
+  if(j&&live(j)) return `<span class="chip run">${j.status==='queued'?'转录 · 排队中':'<i class="spin"></i>转录 · <span data-msg="'+j.id+'">'+esc(j.msg)+'</span>'}</span>`;
+  if(j&&j.status==='failed') return `<span class="chip bad link" data-act="log" data-kind="trans" title="${esc(j.msg)}">转录失败 · 查看日志</span>`;
+  if(v.trans.done) return v.trans.has?`<span class="chip ok link" data-act="trans" title="点击查看转写稿">转写稿</span>`:`<span class="chip ok">已转录</span>`;
+  return `<span class="todo">未转录</span>`;
+}
+function rowHTML(v,showCourse){
+  const n=nice(v), js=jobsOf(v.id).filter(live);
+  const prog=js.length?`<div class="prog">${js.map(j=>`<span title="${j.kind==='board'?'板书':'转写'}"><b data-bar="${j.id}"></b></span>`).join('')}</div>`:'';
+  return `<div class="row ${sel.has(v.id)?'sel on':''}" data-id="${v.id}" tabindex="0">
+    <span class="cb">${CHECK}</span>
+    <div class="thumb" style="background-image:url(/app/thumb?id=${v.id})"></div>
+    <div style="min-width:0"><div class="title" title="${esc(v.name)}">${esc(n.t)}${showCourse&&n.c?`<small>${esc(n.c)}</small>`:''}</div>
+      <div class="meta">${chipBoard(v)}${chipTrans(v)}
+      </div>${prog}</div>
+    <div class="acts">${js.length?`<button class="btn sm ghost danger" data-act="cancel">取消</button>`:`<span class="duration num">${dur(v.dur)}</span>`}</div>
+  </div>`;
+}
+// 正在下载的回放：显示在「下载回放」页的右上方，下完后视频会出现在它保存的文件夹里
+function dlHTML(){
+  const js=S.jobs.filter(j=>j.kind==='dl'&&(live(j)||j.status==='failed')); if(!js.length) return '';
+  const n=js.filter(live).length;
+  return `<section class="folder"><div class="fhead"><span class="name" style="margin-left:6px">${n?`正在下载（${n} 节）`:'下载未完成'}</span><span class="sp"></span>
+    ${n?'':'<button class="btn sm ghost" data-act="dlclear">清除</button>'}</div>
+    <div>${js.map(j=>`<div class="dlrow" data-job="${j.id}"><div style="min-width:0"><div class="title" style="font-size:15px">${esc(j.title)}</div>
+      <div class="meta">${j.status==='failed'?`<span class="chip bad" title="${esc(j.msg)}">${esc(j.msg.split('\n')[0].slice(0,60))}</span>`
+        :j.status==='queued'?'<span class="todo" style="padding:0">排队中</span>':`<span class="chip run"><i class="spin"></i><span data-msg="${j.id}">${esc(j.msg)}</span></span>`}</div>
+      ${live(j)?`<div class="prog"><span><b data-bar="${j.id}"></b></span></div>`:''}</div>
+      <div class="acts">${live(j)?'<button class="btn sm ghost danger" data-act="dlcancel">取消</button>':'<button class="btn sm" data-act="dlretry">重试</button>'}</div></div>`).join('')}</div></section>`}
+// 左边一栏：每个文件夹一行，点哪个，右边就只显示哪个
+function sideHTML(){
+  return S.folders.map(f=>{
+    const all=S.videos.filter(v=>v.folder===f), ns=all.filter(v=>sel.has(v.id)).length;
+    const nf=all.filter(failed).length, run=all.some(v=>jobsOf(v.id).some(live)), nb=all.filter(v=>v.board.done).length, nt=all.filter(v=>v.trans.done).length;
+    return `<button class="sitem ${f===cur?'on':''}" data-f="${esc(f)}" title="${esc(f)}">
+      <span class="n"><span>${esc(fname(f))}</span>${run?'<i class="spin"></i>':''}${nf?`<u class="fdot" title="有 ${nf} 个视频处理失败，点进去看"></u>`:''}</span>
+      <span class="s num"><span>${all.length} 个 · 截取 ${nb} · 转录 ${nt}</span>${ns?`<em>已选 ${ns}</em>`:''}</span></button>`}).join('')
+    +'<button class="btn sm" id="add" style="width:100%;justify-content:center;margin-top:8px;height:36px"><svg width="13" height="13" viewBox="0 0 14 14"><path d="M7 1.5v11M1.5 7h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>添加文件夹</button>'}
+const allCls=vs=>{const ns=vs.filter(v=>sel.has(v.id)).length; return ns&&ns===vs.length?'on':ns?'part':''};     // 表头全选框的样子
+function folderHTML(f){
+  const vs=vidsOf(f), run=vs.filter(v=>jobsOf(v.id).some(live)).length;
+  const courses=new Set(vs.map(v=>nice(v).c));
+  return `<section class="folder" data-folder="${esc(f)}"><div class="fhead">
+    <span class="cb ${allCls(vs)}" ${vs.length?'data-act="all" title="全选 / 取消全选"':'aria-disabled="true"'}>${CHECK}</span>
+    <span class="name" title="${esc(f)}">${esc(fname(f))}</span>
+    <span class="fstat num">${vs.length} 个视频${vs.some(v=>v.regions)?' · 已框选位置':''}</span><span class="sp"></span>
+    ${run?`<span class="chip run"><i class="spin"></i>正在处理 ${run} 个</span>`:''}
+    <button class="ibtn ghost" data-act="fmore" data-menu title="更多" aria-label="更多">${DOTS}</button></div>
+    <div class="rows">${vs.length?vs.map(v=>rowHTML(v,courses.size>1)).join(''):'<div class="row" style="display:block;color:var(--ink3);cursor:default">此文件夹中没有视频。</div>'}</div></section>`;
+}
+function render(){
+  if(!S) return;
+  if(EMBEDV){const id=EV.get('id'); if(!embedOpened){embedOpened=true;      // 出了错也要有个交代，不能停在空白页
+      const fail=m=>openModal(`<div class="mhead"><button class="btn sm" data-close>‹ 返回</button><h3>无法显示</h3></div><div class="vbody"><p style="text-align:center;color:var(--ink3);padding:40px">${esc(m)}</p></div>`,true);
+      if(!V(id)) fail('未找到该视频，它可能已被移走或改名。');
+      else Promise.resolve().then(()=>EMBEDV==='board'?boardView(id):textView(id,EMBEDV)).catch(e=>fail('页面载入出错：'+(e&&e.message||e)))} return}
+  for(const id of [...sel]) if(!V(id)) sel.delete(id);
+  if(pendingAdd&&knownF){const nf=S.folders.find(f=>!knownF.has(f)); if(nf){cur=nf;pendingAdd=false;saveCur()}}   // 刚添加的文件夹直接显示出来
+  knownF=new Set(S.folders);
+  if(!S.folders.includes(cur)) cur=S.folders[0]||null;
+  const main=$('#main');
+  $('#side').style.display=S.folders.length?'':'none';
+  if(!S.folders.length){
+    if(lastSig!=='empty'){lastSig='empty';main.innerHTML=`<div class="empty"><div class="box">
+      <div class="ico"><svg width="36" height="36" viewBox="0 0 34 34" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"><rect x="4" y="6" width="26" height="17" rx="2.5"/><path d="M9 12h9M9 16.5h13M12 28h10M17 23v5" stroke-linecap="round"/></svg></div>
+      <h2>添加课程录像文件夹</h2><p>自动截取板书和幻灯片，并将语音转为文字。<br>结果保存在视频所在的文件夹中，原视频不会被修改。</p>
+      <button class="btn primary big" id="add2">选择文件夹…</button> <button class="btn big" id="dl2">${S.replay_source==='haoxue'?'从好学下载回放…':'从教学网下载回放…'}</button>
+      <div class="pathin"><input type="text" id="pin" placeholder="或者把文件夹路径粘贴到这里，按回车"></div></div></div>`;
+      $('#add2').onclick=addFolder; $('#dl2').onclick=()=>switchTab('dl'); $('#pin').onkeydown=e=>{if(e.key==='Enter')addPath(e.target.value)};}
+  }else{
+    const sig=JSON.stringify([S.folders,S.videos,S.jobs.map(j=>[j.id,j.status,j.kind]),cur]), ssig=[...sel].sort().join();
+    if(sig!==lastSig){lastSig=sig; lastSel=ssig; const rw=main.querySelector('.rows'), y=rw&&main.dataset.cur===cur?rw.scrollTop:0;
+      $('#side').innerHTML=sideHTML(); main.innerHTML=folderHTML(cur); main.dataset.cur=cur; main.querySelector('.rows').scrollTop=y}
+    else if(ssig!==lastSel){lastSel=ssig;
+      $('#side').innerHTML=sideHTML();
+      main.querySelectorAll('.row[data-id]').forEach(r=>{const on=sel.has(r.dataset.id); r.classList.toggle('sel',on); r.classList.toggle('on',on)});
+      const c=main.querySelector('[data-act=all]'); if(c) c.className='cb '+allCls(shown())}
+  }
+  // 下载回放页：正在下载的那几节；有一节下完或失败时，右边的课次列表跟着更新
+  const dls=S.jobs.filter(j=>j.kind==='dl'), dsig=JSON.stringify(dls.map(j=>[j.id,j.status]));
+  if(dsig!==lastDl){const first=lastDl===null; lastDl=dsig; $('#rjobs').innerHTML=dlHTML();
+    if(!first&&RP.courses&&RP.c!=null) replayLessons(RP.c,false,true);
+    if(!first&&byDate()&&RD.date&&RD.ready) dayLoad(false,true)}
+  const nd=dls.filter(live).length, db=$('#dln'); db.textContent=nd||''; db.classList.toggle('show',!!nd);
+  for(const j of S.jobs){   // 进度条和文字就地更新，不重画整个列表
+    const b=document.querySelector(`[data-bar="${j.id}"]`); if(b) b.style.width=(j.status==='queued'?0:Math.max(2,j.progress*100)).toFixed(1)+'%';
+    const m=document.querySelector(`[data-msg="${j.id}"]`); if(m){const t=j.msg+(j.kind==='board'&&j.progress>.04&&j.progress<.98?' '+Math.round(j.progress*100)+'%':''); if(m.textContent!==t) m.textContent=t}
+  }
+  const ssig=JSON.stringify([S.parallel,S.heat_limit,S.fast,S.preset,S.key,S.ask_board,S.ask_drop,S.ask_trans,S.replay_source,S.replay_script]); if(ssig!==lastSet){lastSet=ssig; setRender()}
+  $('#compdot').style.display=S.components_ready===false?'':'none';
+  if(render.src!==undefined&&render.src!==S.replay_source){RP.tried=false;RP.courses=null;RP.c=null; if(tab==='dl') replayLoad(true)}   // 下载来源切换了（教学网 / 好学）：课程列表重新读
+  render.src=S.replay_source;
+  const run=S.jobs.filter(live);
+  for(const [id,key] of [['#tb','board'],['#tt','trans'],['#redo','redo']]){$(id).classList.toggle('on',opt[key]);$(id+' .cb').classList.toggle('on',opt[key])}
+  const canRedo=opt.board&&[...sel].some(id=>V(id)&&V(id).board.done); if(!canRedo)opt.redo=false;
+  $('#redo').style.display=canRedo?'':'none'; $('#redo').classList.toggle('on',opt.redo); $('#redo .cb').classList.toggle('on',opt.redo);
+  const n=sel.size, go=$('#go');
+  go.disabled=starting||!n||(!opt.board&&!opt.trans);
+  const busy=run.some(j=>j.kind!=='dl'); go.textContent=n?`${busy?'加入队列':'开始'}（${n} 个视频）`:(busy?'加入队列':'开始');
+  $('#stop').style.display=run.length?'':'none';
+  const ov=$('#ov'); ov.style.display=run.length?'':'none';
+  if(run.length){const all=S.jobs.filter(j=>j.batch===run[0].batch), p=all.reduce((a,j)=>a+(live(j)?j.progress:1),0)/all.length;
+    ov.firstChild.style.width=(p*100).toFixed(1)+'%'; const e=eta();
+    $('#sum').textContent=`正在处理 ${run.filter(j=>j.status==='running').length} 个，排队 ${run.filter(j=>j.status==='queued').length} 个`+(e?' · '+e:'');
+    document.title=`${Math.round(p*100)}% · 芥子听课`; wasRun=true}
+  else{
+    if(wasRun){wasRun=false;document.title=S.summary?S.summary+' · 芥子听课':'芥子听课';if(S.summary)toast(S.summary)}
+    $('#sum').textContent=S.summary||(n?'':'请先勾选视频')}
+}
+
+// 还要多久：板书按“每秒能处理多少秒视频”估；云端转写的时间说不准，只在没有板书任务时不显示
+let wasRun=false;
+window.addEventListener('focus',()=>{if(!wasRun)document.title='芥子听课'});
+function eta(){
+  const bj=S.jobs.filter(j=>j.kind==='board'), lv=bj.filter(live); if(!lv.length) return '';
+  const d=j=>(V(j.vid)||{}).dur||0, rates=[];
+  for(const j of bj){
+    if(j.status==='running'&&j.progress>.08&&j.started&&S.now-j.started>8) rates.push(j.progress*d(j)/(S.now-j.started));
+    else if(j.status==='done'&&j.started&&j.ended>j.started&&d(j)) rates.push(d(j)/(j.ended-j.started));
+  }
+  if(!rates.length) return '正在估算剩余时间';
+  const r=rates.slice(-4).reduce((a,b)=>a+b,0)/Math.min(4,rates.length), left=lv.reduce((a,j)=>a+(1-j.progress)*d(j),0);
+  const sec=left/(r*Math.min(S.parallel,lv.length)); if(!isFinite(sec)||sec<=0) return '';
+  const tr=S.jobs.some(j=>j.kind==='trans'&&live(j))?'（板书）':'';
+  return sec<50?`还剩不到 1 分钟${tr}`:`还剩约 ${sec<3300?Math.round(sec/60)+' 分钟':(sec/3600).toFixed(1)+' 小时'}${tr}`}
+
+// ---------- 交互
+$('#side').addEventListener('click',e=>{
+  if(e.target.closest('#add')){addFolder();return}
+  const b=e.target.closest('[data-f]'); if(b&&b.dataset.f!==cur){cur=b.dataset.f;saveCur();lastClicked=null;render();$('#main .folder').classList.add('fadein')}});
+$('#main').addEventListener('click',e=>{
+  const act=e.target.closest('[data-act]'), row=e.target.closest('.row[data-id]'), fold=e.target.closest('.folder');
+  if(act){
+    const a=act.dataset.act, id=row&&row.dataset.id, f=fold&&fold.dataset.folder;
+    if(a==='all'){const vs=vidsOf(f), every=vs.every(v=>sel.has(v.id)); vs.forEach(v=>every?sel.delete(v.id):sel.add(v.id)); touched=true; render()}
+    else if(a==='view') boardView(id);
+    else if(a==='timeline'||a==='trans') textView(id,a);
+    else if(a==='log') post('/app/open',{id,what:'log',kind:act.dataset.kind});
+    else if(a==='cancel') jobsOf(id).filter(live).forEach(j=>post('/app/cancel',{job:j.id}));
+    else if(a==='fmore') menu(act,[{v:'region',t:'框选黑板和幻灯片位置…',tip:'自动识别的位置有误时，手动框选'},{v:'prompt',t:'转录提示词和热词…',tip:'填写课程名称和常用术语，提高专业词汇的识别率'},{v:'open',t:'在访达中打开'},
+        {v:'rm',t:'移除此文件夹…',danger:true,tip:'只是不在这里显示，不会删除任何文件'}],m=>{
+      if(m==='region') location.href='/picker?folder='+encodeURIComponent(f)+'&theme='+theme;
+      else if(m==='prompt') promptEdit(f);
+      else if(m==='open') post('/app/open',{what:'folder',folder:f});
+      else ask('移除文件夹',`<p>不再在这里显示「${esc(fname(f))}」？</p><p>文件夹中的视频和已有的处理结果不会被删除，之后可重新添加。</p>`,'移除').then(ok=>{if(ok){closeModal();post('/app/remove',{folder:f}).then(r=>{if(!r.ok)toast(r.error)})}})});
+    return;
+  }
+  if(row){ // 点一行 = 勾选；按住 Shift 连选
+    const id=row.dataset.id, ids=shown().map(v=>v.id); touched=true;
+    if(e.shiftKey&&lastClicked&&ids.includes(lastClicked)){const a=ids.indexOf(lastClicked),b=ids.indexOf(id),on=sel.has(lastClicked);
+      ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(x=>on?sel.add(x):sel.delete(x))}
+    else sel.has(id)?sel.delete(id):sel.add(id);
+    lastClicked=id; render();
+  }
+});
+document.addEventListener('keydown',e=>{
+  if($('#scrim2').classList.contains('show')){if(e.key==='Escape'&&askOver.cancel){askOver.cancel();e.preventDefault()}return}
+  if($('#vp').classList.contains('show')){if(e.key==='Escape'){vpClose();e.preventDefault()}return}
+  if($('#lb').classList.contains('show')){if(e.key==='Escape')lbClose();if(e.key==='ArrowLeft')lbGo(-1);if(e.key==='ArrowRight')lbGo(1);e.preventDefault();return}
+  if(e.target instanceof Element && e.target.matches('input,textarea')) return;
+  const ae=document.activeElement;
+  if((e.metaKey||e.ctrlKey)&&e.key==='a'&&tab==='work'&&S&&!$('#scrim').classList.contains('show')){e.preventDefault();const vs=shown(),all=vs.every(v=>sel.has(v.id));vs.forEach(v=>all?sel.delete(v.id):sel.add(v.id));touched=true;render()}
+  if((e.key===' '||e.key==='Enter')&&ae.classList.contains('row')){e.preventDefault();ae.click();return}
+  if(e.key==='Escape'){closeModal();$('#pop').classList.remove('show');menu.a=null}
+});
+$('#tb').onclick=()=>{opt.board=!opt.board;if(!opt.board)opt.redo=false;render()};
+$('#tt').onclick=()=>{opt.trans=!opt.trans;render()};
+$('#redo').onclick=()=>{opt.redo=!opt.redo;render()};
+$('#stop').onclick=()=>ask('全部取消','<p>停止所有正在进行和排队中的任务？</p><p>已提交至云端的语音转录不会退还额度。</p>','全部取消').then(ok=>{if(ok){closeModal();post('/app/cancel',{}).then(()=>toast('已取消'))}});
+const NATIVE=!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.native);
+async function nativePick(cmd,message){try{return await window.webkit.messageHandlers.native.postMessage({cmd,message})||null}catch(e){return null}}
+async function addFolder(){
+  if(NATIVE){const p=await nativePick('pickFolder','选择存放课程录像的文件夹'); if(p) addPath(p); return}
+  if(S&&S.mac){pendingAdd=true; const r=await post('/app/add',{pick:true}); if(!r.ok)pendingAdd=false; if(r.error)toast(r.error); else if(r.ok)touched=false;}
+  else{openModal(`<div class="mhead"><h3>添加文件夹</h3></div><div class="mbody"><div class="field"><label>文件夹路径</label><input type="text" id="p2" placeholder="课程录像所在文件夹"></div></div>
+    <div class="mfoot"><button class="btn" data-close>取消</button><button class="btn primary" id="p2ok">添加</button></div>`);
+    const ok=()=>addPath($('#p2').value).then(closeModal); $('#p2ok').onclick=ok; $('#p2').onkeydown=e=>{if(e.key==='Enter')ok()}; $('#p2').focus()}
+}
+async function addPath(p){if(!p.trim())return;pendingAdd=true;const r=await post('/app/add',{path:p});if(r.error){pendingAdd=false;toast(r.error)}else touched=false}
+
+// ---------- 语音转录的提示词（课程背景）和热词，按文件夹记
+async function promptEdit(f){
+  const r=await getJ('/app/prompt?folder='+encodeURIComponent(f)); if(!r.ok){toast('无法读取此文件夹的设置');return}
+  const ok=await ask('转录提示词和热词 · '+esc(fname(f)),`
+    <div class="field"><label>提示词 <span class="hint">课程名称及常涉及的内容；转录时随音频一并提交</span></label>
+      <textarea id="pctx" maxlength="300" placeholder="例如：微积分，函数、极限、导数、定积分">${esc(r.context)}</textarea></div>
+    <div class="field"><label>热词 <span class="hint">易识别错误的术语和人名，每行一个，中英文均可</span></label>
+      <textarea id="phot" style="min-height:150px" placeholder="极限\n导数\nIntegral">${esc(r.hotwords)}</textarea></div>
+    <p style="font-size:14px;color:var(--ink3)">仅影响此后提交的转录，对此文件夹中的全部视频生效。热词保存在此文件夹的 hotwords.txt 中。</p>`,'保存');
+  if(!ok) return;
+  const x=await post('/app/prompt',{folder:f,context:$('#pctx').value,hotwords:$('#phot').value}); closeModal();
+  toast(x.ok?'已保存':(x.error||'保存失败'))}
+
+// ---------- 开始
+async function confirmCapture(count){
+  const options={what:'auto',heat:S.heat_limit!==0?90:0,fast:!!S.fast,preset:S.preset!==false};
+  const labels={heat:'过热保护',fast:'快速模式',preset:'预设布局'};
+  const buttons=Object.entries(labels).map(([key,label])=>
+    `<button class="tog plain" data-option="${key}" aria-pressed="${!!options[key]}"><span class="cb ${options[key]?'on':''}">${CHECK}</span>${label}</button>`);
+  const answer=ask('确认截取关键帧',`<div class="checks" id="capture-options">${buttons.join('')}</div>`,`开始截取 ${count} 个视频`,{skip:true});
+  for(const b of $('#capture-options').children){
+    b.onclick=()=>{
+      const key=b.dataset.option, on=!options[key];
+      options[key]=key==='heat'?(on?90:0):on;
+      b.setAttribute('aria-pressed',on);
+      b.querySelector('.cb').classList.toggle('on',on);
+    };
+  }
+  if(!await answer) return null;
+  if(ask.skip) post('/app/settings',{ask_board:false});
+  closeModal();
+  return options;
+}
+let starting=false;
+$('#go').onclick=async()=>{
+  if(starting) return;
+  starting=true; $('#go').disabled=true;
+  try{await startSelected()}
+  catch(e){closeModal();toast('提交状态未确认，请查看任务列表。')}
+  finally{starting=false;render()}
+};
+async function startSelected(){
+  const body={videos:[...sel],board:opt.board,trans:opt.trans,redo:opt.redo};
+  const p=await post('/app/plan',body);
+  if(!Array.isArray(p.board)){toast(p.error||'未能读取任务清单');return}
+  if(sel.size!==body.videos.length||body.videos.some(id=>!sel.has(id))||['board','trans','redo'].some(k=>body[k]!==opt[k])){
+    toast('所选视频或处理方式已更改，请重新开始。');return}
+  body.planned={board:p.board,trans:p.trans,reuse:p.reuse,stamps:p.stamps||{}};
+  if(!p.board.length&&!p.trans.length&&!p.reuse.length){toast('所选视频均已处理完成。如需重截，请勾选「重截关键帧」。');return}
+  if(opt.redo&&p.board.some(id=>V(id).board.done)&&!await ask('重截关键帧',
+    '<p>将重截所选视频的关键帧，原有结果改名为「…_旧版_日期」保留。</p><p>新截图的序号和时间可能变化，原有图片链接可能失效。</p>','重截')) return;
+  if(p.board.length&&S.ask_board!==false){
+    body.board_opts=await confirmCapture(p.board.length);
+    if(!body.board_opts) return;
+  }
+  if(p.trans.length){
+    if(!S.key.ok){closeModal();toast('请先在设置中选择有效的转录密钥文件。');return}
+    body.confirm_trans=true;
+   const repeated=Object.keys(p.retry||{}).length;
+   if(S.ask_trans===true||repeated){
+    const vs=p.trans.map(V), folders=[...new Set(vs.map(v=>v.folder))];
+    const total=vs.reduce((a,v)=>a+(v.dur||0),0);
+    const cost=p.estimate?`，共约 ${dur(total)}。未抵扣试用额度时，费用约 ${esc(p.estimate)} 元。`:'。时长尚未确定，转录可能产生费用。';
+    const warning=repeated?`其中 ${repeated} 个任务此前失败或已取消，重新提交可能再次收费。`:'';
+    const ok=await ask('确认语音转录',`
+      <div class="note">将向阿里云百炼（北京）提交 ${vs.length} 个视频的音频${cost}${warning}</div>
+      ${folders.map(f=>`<div class="field"><label>${esc(fname(f))} 的提示词 <span class="hint">填写课程名称和常用术语，可留空</span></label>
+        <textarea data-cf="${esc(f)}" maxlength="300" placeholder="例如：微积分，函数、极限、导数、定积分">${esc(S.contexts[f]||'')}</textarea></div>`).join('')}
+      ${p.reuse.length?`<p>另有 ${p.reuse.length} 个视频将从本机恢复转写稿，无需上传。</p>`:''}`,repeated?'确认提交并重试':`确认转录 ${vs.length} 个视频`,{skip:!repeated});
+    if(!ok) return;
+    if(repeated) body.retry=p.retry;
+    body.context_folder={};
+    document.querySelectorAll('[data-cf]').forEach(t=>body.context_folder[t.dataset.cf]=t.value.trim());
+    if(ask.skip&&!repeated) post('/app/settings',{ask_trans:false});
+   }
+  }
+  closeModal();
+  const r=await post('/app/start',body);
+  if(!r.ok){toast(r.error||'启动失败');return}
+  body.videos.forEach(id=>sel.delete(id)); touched=true; opt.redo=false;
+  toast('已开始'+[r.plan.board.length?`截取关键帧 ${r.plan.board.length} 个`:'',r.plan.trans.length?`语音转录 ${r.plan.trans.length} 个`:'',r.plan.reuse.length?`恢复转写稿 ${r.plan.reuse.length} 个`:''].filter(Boolean).join('，')+(p.skipped?`（跳过 ${p.skipped} 项）`:''));
+}
+
+// ---------- 三个标签页：回放处理 / 下载回放 / 设置
+function switchTab(t){tab=t; $('#pop').classList.remove('show');
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  for(const x of ['work','dl','set']) $('#p-'+x).classList.toggle('on',x===t);
+  if(t==='set') loadComponents();
+  if(t==='dl'&&!RP.tried) replayLoad()}                 // 第一次进来才去读课程列表
+$('#tabs').onclick=e=>{const b=e.target.closest('[data-tab]'); if(b) switchTab(b.dataset.tab)};
+
+// ---------- 从教学网下载回放：左边选课程，右边选课次，下载到这门课的文件夹
+const getJ=u=>fetch(u).then(r=>r.json()).catch(()=>({ok:false,error:{kind:'other',msg:'无法连接后台程序，它可能已退出。'}}));
+let RP={seq:0,lseq:0,tried:false,courses:null,term:null,c:null,picked:null};
+function rWait(t){return `<div class="rwait"><i class="spin" style="width:16px;height:16px"></i>${t}</div>`}
+function replayErr(e,retry){
+  const login=e.kind==='login';
+  $('#p-dl').classList.toggle('login-required',login);
+  $('#rfoot').hidden=true;
+  if(login) $('#rleft').innerHTML='';
+  $('#rp').innerHTML=`<div class="rbox"><div class="rmsg">${esc(e.msg||'发生错误')}</div><div class="rbtns"><button class="btn primary" data-r="${login?'login':'retry'}">${login?'登录'+replaySourceName():'重试'}</button></div></div>`;
+  $('#rp [data-r]').onclick=login?replayLogin:retry}
+function replaySourceName(){return S&&S.replay_source==='haoxue'?'好学':'教学网'}
+let replayLoginTimer=null;
+async function replayLogin(){
+  const before=await getJ('/app/replay/auth');
+  const r=await post('/app/replay/login');
+  if(!r.ok){toast(r.error?.msg||r.error||'无法打开登录窗口');return}
+  toast(replaySourceName()==='好学'?'请在好学登录页完成北大认证，完成后会自动返回。':'请在教学网登录页完成北大认证，然后点击“完成登录”。');
+  clearInterval(replayLoginTimer); let attempts=0;
+  replayLoginTimer=setInterval(async()=>{
+    const auth=await getJ('/app/replay/auth');
+    if(auth.logged_in&&auth.updated>(before.updated||0)){
+      clearInterval(replayLoginTimer);RD.picked.clear();replayLoad(true);
+    }else if(++attempts>=600){clearInterval(replayLoginTimer)}
+  },1000);
+}
+async function replayLogout(){
+  clearInterval(replayLoginTimer);
+  const r=await post('/app/replay/logout');
+  if(r.ok){RD.picked.clear();$('#p-dl').classList.add('login-required');$('#rleft').innerHTML='';toast('已退出'+replaySourceName()+'登录');replayLoad(true)}else{toast(r.error?.msg||r.error||'退出登录失败')}
+}
+const REPLAY_MORE=`<button class="ibtn" id="rref" data-menu title="教学网菜单" aria-label="教学网菜单"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>`;
+function replayMore(){menu($('#rref'),[
+  {v:'login',t:'登录'+replaySourceName()},
+  {v:'logout',t:'退出登录',tip:'退出当前来源并停止下载，完整分段缓存会保留'},
+  {v:'refresh',t:'刷新'}
+].concat(S&&S.replay_source==='haoxue'?[{v:'vcourse',t:'按课程查看',on:!byDate()},{v:'vdate',t:'按日期查看',on:byDate()}]:[]),
+  v=>{if(v==='login')replayLogin();else if(v==='logout')replayLogout();else if(v==='vcourse'||v==='vdate'){try{localStorage.setItem('replayView',v==='vdate'?'date':'course')}catch(e){} replayLoad()}else replayLoad(true)})}
+function replayEmptyToolbar(){const L=$('#rleft');L.innerHTML=`<div class="srow"><span class="sp"></span>${REPLAY_MORE}</div>`;$('#rref').onclick=replayMore}
+// 左栏：搜索、学期、课程（每门课两行：课程名 / 老师）
+async function replayLoad(refresh){
+  $('#rfoot').classList.toggle('byday',byDate());
+  if(byDate()){RP.seq++; RP.lseq++; RP.tried=true; RP.courses=null; RP.c=null; return dateView(refresh===true)}
+  const my=++RP.seq; RP.lseq++; RP.tried=true; RP.courses=null; RP.c=null; RP.picked=null;
+  const L=$('#rleft'), P=$('#rp'); $('#rfoot').hidden=true; L.classList.add('busy');      // 读的时候左栏留着、先不让点
+  P.innerHTML=`<div class="rbox">${rWait('正在读取课程列表…')}<p class="rhint">${'正在恢复'+replaySourceName()+'登录状态。'}</p></div>`;
+  const r=await getJ('/app/replay/courses'+(refresh===true?'?refresh=1':'')); if(my!==RP.seq) return;
+  L.classList.remove('busy');
+  if(!r.ok){if(r.error?.kind==='login') L.innerHTML=''; else replayEmptyToolbar(); return replayErr(r.error||{},()=>replayLoad(true))}
+  $('#p-dl').classList.remove('login-required');
+  const again=REPLAY_MORE;
+  if(!r.courses.length){P.innerHTML='<div class="rbox"><p class="rhint">此账号下没有课程。</p></div>'; L.innerHTML=`<div class="srow"><span class="sp"></span>${again}</div>`; $('#rref').onclick=replayMore; return}
+  RP.courses=r.courses;
+  // 学期：按名字里的数字从新到旧排（26-27学年第1学期 > 25-26学年第2学期），默认选最近的
+  const tkey=t=>(t.match(/\d+/g)||[]).map(Number), tcmp=(a,b)=>{const x=tkey(a),y=tkey(b);
+    for(let k=0;k<Math.max(x.length,y.length);k++){const d=(y[k]??-1)-(x[k]??-1); if(d) return d} return a<b?1:a>b?-1:0};
+  const terms=[...new Set(r.courses.map(c=>c.term||''))].filter(t=>t).sort(tcmp), noTerm=r.courses.some(c=>!c.term);
+  const vals=[...terms.map(t=>'='+t)].concat(noTerm&&terms.length?['?']:[],['*']);
+  if(!vals.includes(RP.term)) RP.term=vals[0];
+  const tname=v=>v==='*'?'全部学期':v==='?'?'其他':v.slice(1), tsel=terms.length>0;
+  L.innerHTML=`<div class="srow">${tsel?`<button class="dd" id="rt" data-menu title="学期"><span></span>${CHEV}</button>`:'<span class="sp"></span>'}${again}</div><div id="rl"></div>`;
+  P.innerHTML='<div class="rbox"><p class="rhint">请在左侧选择课程。</p></div>';
+  const inTerm=c=>!tsel||RP.term==='*'||(RP.term==='?'?!c.term:'='+c.term===RP.term);
+  const draw=()=>{const cs=r.courses.filter(inTerm);
+    $('#rl').innerHTML=cs.map(c=>`<button class="sitem wrap ${c.i===RP.c?'on':''}" data-c="${c.i}" title="${esc(c.label)}"><span class="n"><span>${esc(c.name||c.label)}</span></span>
+      <span class="s"><span>${esc([c.teacher,RP.term==='*'?c.term:''].filter(Boolean).join(' · '))}</span></span></button>`).join('')||'<div class="snone">该学期没有课程。</div>'};
+  if(tsel){const lab=()=>$('#rt span').textContent=tname(RP.term); lab();
+    $('#rt').onclick=()=>menu($('#rt'),vals.map(v=>({v,t:tname(v),on:v===RP.term})),v=>{RP.term=v;lab();draw();$('#rl').scrollTop=0},{left:true,fit:true})}
+  draw(); $('#rref').onclick=replayMore;
+  $('#rl').onclick=e=>{const b=e.target.closest('[data-c]'); if(b&&+b.dataset.c!==RP.c) replayLessons(+b.dataset.c)};
+}
+// 右边：这门课的课次，一节一行；底栏选保存位置、开始下载。
+// quiet：下载状态变了之后悄悄重读一次，不闪“正在读取”，也不动已经勾好的课次
+async function replayLessons(c,refresh,quiet){
+  const my=++RP.lseq, same=RP.c===c; RP.c=c;
+  document.querySelectorAll('#rl [data-c]').forEach(b=>b.classList.toggle('on',+b.dataset.c===c));
+  const P=$('#rp'), F=$('#rfoot'); if(!quiet){P.innerHTML=`<div class="rbox">${rWait('正在读取该课程的回放…')}</div>`; F.hidden=true}
+  const r=await getJ(`/app/replay/lessons?c=${c}`+(refresh?'&refresh=1':'')); if(my!==RP.lseq||RP.c!==c) return;
+  if(!r.ok) return replayErr(r.error||{},()=>replayLessons(c,true));
+  let folder=r.folder; const ls=r.lessons, old=quiet&&same&&RP.picked, picked=new Set();
+  const can=l=>l.ended&&!l.have&&!l.queued, info=RP.courses.find(x=>x.i===c)||{};
+  ls.forEach(l=>{if(can(l)&&(!old||old.has(l.i))) picked.add(l.i)}); RP.picked=picked;
+  const y0=quiet&&$('#rll')?$('#rll').scrollTop:0;
+  P.innerHTML=`<section class="folder ${quiet?'':'fadein'}"><div class="fhead" id="rhead"></div><div class="rows" id="rll"></div></section>`; F.hidden=false;
+  const draw=()=>{
+    const ok=ls.filter(can), np=picked.size, all=ok.length&&ok.every(l=>picked.has(l.i));
+    $('#rhead').innerHTML=`${ok.length?`<span class="cb ${all?'on':np?'part':''}" data-all="1" title="全选 / 取消全选未下载的课次">${CHECK}</span>`:'<span class="cb dash" title="没有可下载的新课次"></span>'}
+      <span class="name" title="${esc(r.label)}">${esc(info.name||r.label)}</span><span class="fstat num">${ls.length} 节 · ${ok.length?ok.length+' 节可以下载':'没有可下载的新课次'}</span>`;
+    const rank=l=>l.have?2:can(l)?0:1;                      // 可以下载的 → 正在下载 / 尚未下课的 → 已下载的；各自保持原来的先后
+    $('#rll').innerHTML=[...ls].sort((a,b)=>rank(a)-rank(b)).map(l=>can(l)?`<div class="row lrow ${picked.has(l.i)?'sel on':''}" data-l="${l.i}" tabindex="0"><span class="cb">${CHECK}</span><div class="title">${esc(l.title)}</div><span></span></div>`
+        :`<div class="row lrow off">${l.have?'<span class="cb dash"></span>':'<span></span>'}<div class="title">${esc(l.title)}</div>${l.have?'<span class="todo">已下载</span>':l.queued?'<span class="chip run">正在下载</span>':'<span class="todo">暂无回放</span>'}</div>`).join('')
+        ||'<div class="row lrow off" style="display:block">该课程暂无可下载的回放。</div>';
+    $('#rf').textContent=folder?'‎'+folder.replace(/^\/Users\/[^/]+/,'~'):'尚未选择'; $('#rf').title=folder||''; $('#rpick').textContent=folder?'更改…':'选择文件夹…';
+    $('#rsum').textContent=!ok.length?'没有可下载的课次':!folder?'请先选择保存位置':np?'':'请先勾选课次';
+    const g=$('#rgo'); g.textContent=np?`下载（${np} 节）`:'下载'; g.disabled=!np||!folder};
+  draw(); $('#rll').scrollTop=y0;
+  P.onclick=e=>{const a=e.target.closest('[data-all]'), b=e.target.closest('[data-l]');
+    if(a){const ok=ls.filter(can); ok.every(l=>picked.has(l.i))?picked.clear():ok.forEach(l=>picked.add(l.i))}
+    else if(b){const i=+b.dataset.l; picked.has(i)?picked.delete(i):picked.add(i)} else return;
+    const y=$('#rll').scrollTop; draw(); $('#rll').scrollTop=y};
+  $('#rpick').onclick=async()=>{let body={c,pick:true};
+    if(NATIVE){const p=await nativePick('pickFolder','选择该课程回放的保存位置'); if(!p) return; body={c,path:p}}
+    const x=await post('/app/replay/folder',body); if(x.canceled) return; if(!x.ok){toast(x.error||'操作失败');return}
+    if(RP.c!==c) return;
+    if(my!==RP.lseq) return replayLessons(c,false,true);
+    folder=x.folder; ls.forEach((l,i)=>{l.have=x.have[i]; if(!can(l)) picked.delete(l.i)}); draw()};
+  $('#rgo').onclick=async()=>{$('#rgo').disabled=true; const x=await post('/app/replay/start',{c,lessons:[...picked]});
+    if(!x.ok){toast(x.error||'操作失败');draw();return}
+    picked.clear(); draw();
+    toast(x.count?`开始下载 ${x.count} 节，下完会出现在「回放处理」里`:'所选课次均已在队列中或已下载')};
+}
+// ---------- 按日期查看（好学版）：左边年月和月历，右边是选中那一天的课次。课表按北京时间
+const WD=['一','二','三','四','五','六','日'];
+const bjToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const dayUTC=s=>{const [y,m,d]=s.split('-').map(Number); return new Date(Date.UTC(y,m-1,d))}, dayStr=d=>d.toISOString().slice(0,10);
+const addDays=(s,n)=>{const d=dayUTC(s); d.setUTCDate(d.getUTCDate()+n); return dayStr(d)}, addMonths=(m,n)=>{const [y,mo]=m.split('-').map(Number); return dayStr(new Date(Date.UTC(y,mo-1+n,1))).slice(0,7)};
+const monthName=m=>{const [y,mo]=m.split('-').map(Number); return `${y} 年 ${mo} 月`};
+const dayName=s=>{const d=dayUTC(s); return `${d.getUTCMonth()+1} 月 ${d.getUTCDate()} 日 周${WD[(d.getUTCDay()+6)%7]}`};
+let RD={date:null,month:null,seq:0,picked:new Set(),ready:false};
+function byDate(){try{return !!S&&S.replay_source==='haoxue'&&localStorage.getItem('replayView')==='date'}catch(e){return false}}
+// 月历：按星期对齐成七列（周一在最左），不显示星期几。三个独立的块：上面一行是当月第一周的前一周，中间是当月（首尾两周里邻月的日子颜色淡一些），
+// 下面一行是当月最后一周的后一周。点到不属于当月的日子会翻到那个月
+function calendarHTML(month,sel){
+  const first=month+'-01', last=addDays(addMonths(month,1)+'-01',-1), col=s=>(dayUTC(s).getUTCDay()+6)%7, today=bjToday();
+  const start=addDays(first,-col(first)), end=addDays(last,6-col(last));
+  const block=(from,to)=>{let h=''; for(let d=from; d<=to; d=addDays(d,1)) h+=`<button data-d="${d}" class="${d.startsWith(month)?'':'out'} ${d===today?'today':''} ${d===sel?'on':''}">${+d.slice(8)}</button>`;
+    return `<div class="cal"><div class="cald">${h}</div></div>`};
+  return `<div class="cals">${block(addDays(start,-7),addDays(start,-1))}${block(start,end)}${block(addDays(end,1),addDays(end,7))}</div>`}
+function dateView(refresh){
+  if(!RD.date){RD.date=bjToday(); RD.month=RD.date.slice(0,7)}
+  $('#p-dl').classList.remove('login-required');
+  const L=$('#rleft'); L.classList.remove('busy');
+  const drawLeft=()=>{const y=RD.month.slice(0,4), mo=+RD.month.slice(5);
+    L.innerHTML=`<div class="srow"><button class="dd" id="ry" data-menu title="年"><span>${y} 年</span>${CHEV}</button><button class="dd" id="rm" data-menu title="月" style="flex:0 0 78px"><span>${mo} 月</span>${CHEV}</button>${REPLAY_MORE}</div>${calendarHTML(RD.month,RD.date)}`;
+    $('#rref').onclick=replayMore;
+    $('#ry').onclick=()=>{const now=+bjToday().slice(0,4), ys=[...new Set([now,now-1,now-2,now-3,+y])].sort((a,b)=>b-a);       // 年、月分开选
+      menu($('#ry'),ys.map(v=>({v:String(v),t:v+' 年',on:v===+y})),v=>{RD.month=v+RD.month.slice(4); drawLeft()},{left:true,fit:true})};
+    $('#rm').onclick=()=>menu($('#rm'),[...Array(12)].map((_,k)=>({v:String(k+1),t:(k+1)+' 月',on:k+1===mo})),v=>{RD.month=y+'-'+String(v).padStart(2,'0'); drawLeft()},{left:true,fit:true});
+    L.querySelector('.cals').onclick=e=>{const b=e.target.closest('[data-d]'); if(!b) return;
+      RD.date=b.dataset.d; RD.month=RD.date.slice(0,7); RD.picked=new Set(); drawLeft(); dayLoad()}};      // 点到前后一周里别的月份的日子：月历翻到那个月
+  drawLeft(); dayLoad(refresh)}
+async function dayLoad(refresh,quiet){
+  const my=++RD.seq, date=RD.date, P=$('#rp'), F=$('#rfoot');
+  if(!quiet){RD.ready=false; P.innerHTML=`<div class="rbox">${rWait('正在读取 '+dayName(date)+' 的课次…')}</div>`; F.hidden=true}
+  const r=await getJ('/app/replay/day?date='+date+(refresh?'&refresh=1':'')); if(my!==RD.seq||!byDate()) return;
+  if(!r.ok){if(quiet) return; return replayErr(r.error||{},()=>dayLoad(true))}
+  RD.ready=true; const ls=r.lessons, can=l=>l.ended&&l.replay&&!l.have&&!l.queued, picked=RD.picked;
+  [...picked].forEach(i=>{if(!ls[i]||!can(ls[i])) picked.delete(i)});
+  P.innerHTML=`<section class="folder ${quiet?'':'fadein'}"><div class="fhead" id="rhead"></div><div class="rows" id="rll"></div></section>`; F.hidden=false;
+  const period=l=>l.title.replace(/^\d{4}-\d{1,2}-\d{1,2}[_ ]?/,'');
+  const draw=()=>{
+    const ok=ls.filter(can), np=picked.size, all=ok.length&&ok.every(l=>picked.has(l.i));
+    $('#rhead').innerHTML=`${ok.length?`<span class="cb ${all?'on':np?'part':''}" data-all="1" title="全选 / 取消全选可下载的课次">${CHECK}</span>`:'<span class="cb dash" title="没有可下载的新课次"></span>'}
+      <span class="name num">${dayName(date)}</span><span class="fstat num">${ls.length?ls.length+' 节 · '+(ok.length?ok.length+' 节可下载':'没有可下载的新课次'):''}</span>`;
+    $('#rll').innerHTML=ls.map(l=>{const sub=[period(l),l.begin?l.begin+'–'+l.end:'',l.room,l.teacher].filter(Boolean).join(' · ');
+      const body=`<div class="title two"><b>${esc(l.course)}</b><small class="num">${esc(sub)}</small></div>`, tip=l.folder?'保存到 '+l.folder.replace(/^\/Users\/[^/]+/,'~'):'';
+      return can(l)?`<div class="row lrow day ${picked.has(l.i)?'sel on':''}" data-l="${l.i}" tabindex="0" title="${esc(tip)}"><span class="cb">${CHECK}</span>${body}<span></span></div>`
+        :`<div class="row lrow day off" title="${esc(tip)}">${l.have?'<span class="cb dash"></span>':'<span></span>'}${body}${l.have?'<span class="todo">已下载</span>':l.queued?`<span class="chip run">${l.running?'正在下载':'排队中'}</span>`:'<span class="todo">暂无回放</span>'}</div>`}).join('')
+      ||'<div class="row lrow off" style="display:block">这一天没有课次。</div>';
+    const ask=[...picked].some(i=>!ls[i].folder);
+    $('#rsum').textContent=!ok.length?'没有可下载的课次':np?(ask?'开始时将询问保存位置，之后自动沿用':''):'请先勾选课次';
+    const g=$('#rgo'); g.textContent=np?`下载（${np} 节）`:'下载'; g.disabled=!np};
+  draw();
+  P.onclick=e=>{const a=e.target.closest('[data-all]'), b=e.target.closest('[data-l]');
+    if(a){const ok=ls.filter(can); ok.every(l=>picked.has(l.i))?picked.clear():ok.forEach(l=>picked.add(l.i))}
+    else if(b){const i=+b.dataset.l; picked.has(i)?picked.delete(i):picked.add(i)} else return;
+    draw()};
+  $('#rgo').onclick=async()=>{$('#rgo').disabled=true;
+    for(let k=0;k<6;k++){
+      const x=await post('/app/replay/day/start',{date,lessons:[...picked]});
+      if(x.need_folder&&x.need_folder.length){                 // 哪门课还不知道存到哪：逐门问一次，之后记住
+        for(const n of x.need_folder){let body={date,i:n.i,pick:true};
+          if(NATIVE){const p=await nativePick('pickFolder','选择「'+n.course+'」回放的保存位置'); if(!p){draw();return} body={date,i:n.i,path:p}}
+          else toast('请选择「'+n.course+'」回放的保存位置');
+          const y=await post('/app/replay/day/folder',body); if(y.canceled){draw();return} if(!y.ok){toast(y.error||'操作失败');draw();return}}
+        continue}
+      if(!x.ok){toast(x.error?.msg||x.error||'操作失败');draw();return}
+      picked.clear(); toast(x.count?`已加入下载队列：${x.count} 节，将依次下载`:'所选课次均已在队列中或已下载'); dayLoad(false,true); return}
+    draw()};
+}
+$('#rjobs').addEventListener('click',e=>{const act=e.target.closest('[data-act]'); if(!act) return;
+  const a=act.dataset.act, row=act.closest('[data-job]');
+  if(a==='dlcancel') post('/app/cancel',{job:row.dataset.job});
+  else if(a==='dlretry') post('/app/replay/retry',{job:row.dataset.job});
+  else if(a==='dlclear') post('/app/clear',{kind:'dl'})});
+
+// ---------- 弹层
+function openModal(html,wide){const m=$('#modal');m.className='modal'+(wide?' wide':'');m.innerHTML=html;$('#scrim').classList.add('show');
+  m.querySelectorAll('[data-close]').forEach(b=>b.onclick=closeModal)}
+function closeModal(){if(EMBEDV){try{window.webkit.messageHandlers.native.postMessage({cmd:'close'})}catch(e){} return}
+  $('#scrim').classList.remove('show');if(ask.done){ask.done(false);ask.done=null}}
+$('#scrim').addEventListener('mousedown',e=>{if(e.target.id==='scrim')closeModal()});
+// 确认窗口的底栏。o.skip：左边加一个“以后不再提示”的勾选
+const askFoot=(okText,o)=>`<div class="mfoot">${o.skip?`<button class="tog plain" data-skip style="height:36px;padding-left:0" title="可在设置中重新开启"><span class="cb">${CHECK}</span>以后不再提示</button><span class="sp"></span>`:''}<button class="btn" data-no>取消</button><button class="btn primary" data-ok>${okText||'确定'}</button></div>`;
+const askSkip=m=>{const b=m.querySelector('[data-skip]'); if(b) b.onclick=()=>{b.classList.toggle('on'); b.querySelector('.cb').classList.toggle('on')}; return ()=>!!(b&&b.classList.contains('on'))};
+function ask(title,html,okText,o){o=o||{};return new Promise(res=>{
+  openModal(`<div class="mhead"><h3>${title}</h3></div><div class="mbody">${html}</div>`+askFoot(okText,o));
+  const m=$('#modal'), skip=askSkip(m); m.querySelector('[data-no]').onclick=closeModal;
+  ask.done=res; m.querySelector('[data-ok]').onclick=()=>{ask.done=null;ask.skip=skip();res(true)}; const f=$('#modal textarea,#modal input'); (f||m.querySelector('[data-ok]')).focus()})}
+// 叠在查看页上面的小确认窗口（查看页本身占着 #modal）。返回 {ok, skip}
+function askOver(title,html,okText,o){o=o||{};return new Promise(res=>{
+  const m=$('#modal2'), sc=$('#scrim2'); m.innerHTML=`<div class="mhead"><h3>${title}</h3></div><div class="mbody">${html}</div>`+askFoot(okText,o);
+  const skip=askSkip(m), done=ok=>{sc.classList.remove('show');askOver.cancel=null;res({ok,skip:ok&&skip()})};
+  askOver.cancel=()=>done(false); m.querySelector('[data-no]').onclick=()=>done(false); m.querySelector('[data-ok]').onclick=()=>done(true);
+  sc.classList.add('show'); m.querySelector('[data-ok]').focus()})}
+$('#scrim2').addEventListener('mousedown',e=>{if(e.target.id==='scrim2'&&askOver.cancel)askOver.cancel()});
+function viewer(title,tools,inner,id,what){openModal(`<div class="mhead">${EMBEDV?'<button class="btn sm" data-close title="回到列表（Esc）">‹ 返回</button>':''}<h3>${esc(title)}</h3>${tools||''}<span class="sp"></span>
+  <button class="btn sm ghost" id="vopen">在访达中显示</button>${EMBEDV?'':'<button class="btn sm" data-close>关闭</button>'}</div>${inner}`,true);
+  $('#vopen').onclick=()=>post('/app/open',{id,what})}
+
+// 图片放大
+let LB={list:[],i:0};
+function lbShow(){const it=LB.list[LB.i];$('#lb img').src=it.src;$('#lb .cap').textContent=`${it.cap}　${LB.i+1} / ${LB.list.length}`;$('#lb').classList.add('show');
+  $('#lb .pv').style.display=$('#lb .nx').style.display=LB.list.length>1?'':'none'}
+function lbGo(d){LB.i=(LB.i+d+LB.list.length)%LB.list.length;lbShow()}
+function lbClose(){$('#lb').classList.remove('show')}
+$('#lb').onclick=e=>{if(e.target.closest('.pv'))lbGo(-1);else if(e.target.closest('.nx'))lbGo(1);else lbClose()};
+function bindZoom(root){root.onclick=e=>{const im=e.target.closest('img[data-z]');if(!im)return;
+  const ims=[...root.querySelectorAll('img[data-z]')];LB={list:ims.map(x=>({src:x.dataset.z,cap:x.dataset.cap||''})),i:ims.indexOf(im)};lbShow()}}
+
+// 看原视频
+function play(id,t,cap){const v=$('#vp video');t=Math.max(0,t||0);
+  $('#vp .cap').textContent=(cap||'')+'　从 '+clock(t)+' 开始';
+  v.onerror=()=>{$('#vp .cap').textContent='该视频格式不受支持，无法在此播放。可点击「在访达中显示」用播放器打开，跳至 '+clock(t)+'。'};
+  v.src=`/app/video?id=${id}#t=${t.toFixed(0)}`; $('#vp').classList.add('show'); v.play().catch(()=>{})}
+function vpClose(){const v=$('#vp video');v.pause();v.removeAttribute('src');v.load();$('#vp').classList.remove('show')}
+$('#vp').onclick=e=>{if(e.target.id==='vp'||e.target.closest('.x'))vpClose()};
+function bindPlay(root,id){root.addEventListener('click',e=>{const b=e.target.closest('[data-play]');if(b){e.stopPropagation();play(id,+b.dataset.play,b.dataset.cap||'')}})}
+
+// 板书和幻灯片
+async function boardView(id){
+  const v=V(id), root=`/view/${id}/`; let m=null;
+  try{m=await (await fetch(root+'index.json')).json()}catch(e){}
+  if(!m||!m.boards){viewer('截取 · '+nice(v).t,'',`<div style="flex:1;min-height:0"><iframe src="${root}index.html"></iframe></div>`,id,'board');return}
+  const enc=encodeURIComponent, J=u=>fetch(u).then(r=>r.json()).catch(()=>null);
+  const mk0=await J('/app/marks?id='+id);
+  const marks=mk0&&!mk0.error?mk0:{}; let segs=[];
+  const st={mode:'board_enhanced',kind:'all',talk:false,drops:false};
+  const items=m.boards.map(b=>({k:'b',t:b.t_half??b.t,r:b})).concat(m.slides.map(s=>({k:'s',t:s.t_main??s.t,r:s}))).sort((a,b)=>a.t-b.t);   // 幻灯片排在第一次停留处（只被翻过的：第一次出现处），见 slide_times.py
+  const hidden=x=>x.k==='b'&&x.r.visible!=null&&x.r.visible<.85, dropped=x=>marks[x.r.file]==='drop';
+  const bsrc=f=>root+st.mode+'/'+enc(f)+(st.mode==='board_print'?'.png':'.jpg');
+  // 这张图对应的那段时间里讲的话，大约每分钟一段
+  const talk=(a,b)=>{const ss=segs.filter(s=>s[0]>=a-2&&s[0]<=b+2); if(!ss.length) return '<p class="none">该时间段没有转写内容。</p>';
+    const ps=[];for(const s of ss){const p=ps[ps.length-1]; if(p&&s[0]-p.t<60) p.x+=s[1]; else ps.push({t:s[0],x:s[1]})}
+    return ps.map(p=>`<p><span class="ts" data-play="${p.t}" title="从这里播放原视频">${clock(p.t)}</span>${esc(p.x)}</p>`).join('')};
+  // 幻灯片对应的讲课时段：每一次停留（spans）；老师翻回来再讲的，按次分开
+  const spansOf=r=>r.spans&&r.spans.length?r.spans:[[r.t,r.t_end||r.t+60]];
+  const talks=sp=>sp.length<2?talk(sp[0][0],sp[0][1]):sp.map((p,i)=>`<p class="none">${i?'回到此页':'首次讲解'} · ${clock(p[0])}–${clock(p[1])}</p>`+talk(p[0],p[1])).join('');
+  const backs=sp=>{const b=sp.slice(1); return b.length?' · 之后又回到此页：'+b.slice(0,3).map(p=>clock(p[0])).join('、')+(b.length>3?` 等 ${b.length} 次`:''):''};
+  const draw=()=>{
+    const live=items.filter(x=>!dropped(x)), nd=items.length-live.length;
+    const list=items.filter(x=>(st.drops||!dropped(x))&&(st.kind==='all'||x.k===st.kind));
+    $('#vkind').innerHTML=`<button data-k="all">全部 ${live.length}</button><button data-k="b">板书 ${live.filter(x=>x.k==='b').length}</button><button data-k="s">幻灯片 ${live.filter(x=>x.k==='s').length}</button>`;
+    $('#vdrop').style.display=nd?'':'none'; $('#vdrop').textContent=`已删除 ${nd} 张 · `+(st.drops?'隐藏':'显示');
+    $('#vtalk').style.display=segs.length?'':'none'; $('#vtalk').classList.toggle('primary',st.talk);
+    $('#vb').innerHTML=list.map(x=>{const r=x.r, dr=dropped(x);
+      const acts=`<span class="sp"></span><button class="btn sm" data-play="${Math.max(0,(x.k==='s'?x.t:(r.t_frame??r.t))-8)}" data-cap="${x.k==='s'?'幻灯片':'截取 · '+esc(r.panel)}" title="打开原视频，跳到这张图的时间">▶ 看视频</button>
+        <button class="btn sm ${dr?'':'danger'}" data-mark="${dr?'':'drop'}" data-kn="${x.k==='s'?'幻灯片':'板书'}" data-f="${esc(r.file)}" title="${dr?'':'不再显示；图片文件不会被删除，可随时恢复'}">${dr?'恢复':'删除'}</button>`;
+      const side=(a,b)=>st.talk?`<aside class="said"><div>${talk(a,b)}</div></aside>`:'';
+      if(x.k==='s'){const sp=spansOf(r);
+        return `<div class="shot ${dr?'drop':''}"><div class="h"><span class="t num">${clock(x.t)}</span><span class="chip">幻灯片</span>
+        <span class="d num">显示到 ${clock(sp[0][1])}${backs(sp)}</span>${acts}</div>
+        <div class="pair ${st.talk?'talk':''}"><div><img loading="lazy" src="${root}ppt/${enc(r.file)}" data-z="${root}ppt/${enc(r.file)}" data-cap="幻灯片 ${clock(x.t)}"></div>${st.talk?`<aside class="said"><div>${talks(sp)}</div></aside>`:''}</div></div>`}
+      const cap=`${r.panel} · ${clock(x.t)}`;
+      return `<div class="shot ${dr?'drop':''}"><div class="h"><span class="t num">${clock(x.t)}</span><span class="chip ok">截取 · ${esc(r.panel)}</span>
+        <span class="d num">写于 ${clock(r.t_start)} – ${clock(r.t)}${hidden(x)?` · 约 ${Math.round((1-r.visible)*100)}% 的字被挡住${r.file2?'，下面另附一帧':''}`:''}</span>${acts}</div>
+        <div class="pair ${st.talk?'talk':''}"><div><img loading="lazy" src="${bsrc(r.file)}" data-z="${bsrc(r.file)}" data-cap="${esc(cap)}">
+        ${r.file2?`<div class="second num">另一帧（${clock(r.t_frame2)}），能看到上面被挡住的部分：</div><img loading="lazy" src="${bsrc(r.file2)}" data-z="${bsrc(r.file2)}" data-cap="${esc(cap)} 另一帧">`:''}</div>${side(r.t_start,r.t)}</div></div>`}).join('')
+      ||'<p style="text-align:center;color:var(--ink3);padding:40px">没有内容。</p>';
+    document.querySelectorAll('#vmode button').forEach(b=>b.classList.toggle('on',b.dataset.m===st.mode));
+    document.querySelectorAll('#vkind button').forEach(b=>b.classList.toggle('on',b.dataset.k===st.kind));
+  };
+  viewer(nice(v).t,`<div class="segs" id="vkind"></div>
+    <div class="segs" id="vmode" title="板书图片的版本"><button data-m="board_enhanced">增强</button><button data-m="board">原图</button><button data-m="board_print">白底黑字</button></div>
+    <button class="btn sm" id="vtalk" title="在每张图旁边显示这段时间老师讲的话">对照讲课内容</button><button class="btn sm ghost" id="vdrop"></button>`,
+    `<div class="vbody" id="vb"></div>`,id,'board');
+  const keep=f=>{const y=$('#vb').scrollTop;f();draw();$('#vb').scrollTop=y};
+  $('#vkind').onclick=e=>{if(e.target.dataset.k){st.kind=e.target.dataset.k;draw();$('#vb').scrollTop=0}};
+  $('#vmode').onclick=e=>{if(e.target.dataset.m)keep(()=>st.mode=e.target.dataset.m)};
+  $('#vtalk').onclick=()=>keep(()=>st.talk=!st.talk);
+  $('#vdrop').onclick=()=>keep(()=>st.drops=!st.drops);
+  bindZoom($('#vb')); bindPlay($('#vb'),id);
+  $('#vb').addEventListener('click',async e=>{const b=e.target.closest('[data-mark]'); if(!b) return; e.stopPropagation();
+    const f=b.dataset.f, mk=b.dataset.mark||null;
+    if(mk==='drop'&&S&&S.ask_drop!==false){            // 删除（只是标记为不显示）前确认；可在窗口里勾“以后不再提示”，也可在设置里关
+      const a=await askOver('删除这张'+b.dataset.kn,'<p>删除后，此图不再显示。</p><p>图片文件仍保留，可随时恢复。</p>','删除',{skip:true});
+      if(!a.ok) return; if(a.skip){S.ask_drop=false; post('/app/settings',{ask_drop:false})}}
+    const r=await post('/app/mark',{id,file:f,mark:mk});
+    if(!r.ok){toast('未能保存，请重试');return}
+    keep(()=>{if(mk)marks[f]=mk;else delete marks[f]});
+    if(mk==='drop')toast('已删除。图片文件仍保留，可恢复。')});
+  draw();
+  // 讲课内容（转写稿）另外读：有了再补到图旁边。没有转写稿、转写还在进行或读得慢，都不影响先看板书
+  const vb0=$('#vb');
+  J('/app/segs?id='+id).then(sg=>{if(!Array.isArray(sg)||!sg.length||$('#vb')!==vb0) return; segs=sg; keep(()=>st.talk=true)});
+}
+
+// 时间轴、转写稿：把简单的 Markdown 排成好读的样子，图片直接显示
+function mdHTML(t,root){
+  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
+  let first=true;
+  return t.split(/\n{2,}/).map(b=>{b=b.trim(); if(!b) return '';
+    let m;
+    if(m=b.match(/^#+\s*(.*)$/)) return `<h2>${esc(m[1])}</h2>`;
+    if(b[0]==='>'){const s=b.replace(/^>\s?/gm,''), p=s.match(/`([^`]+\.(?:jpg|png))`/);
+      if(p&&root){const src=root+p[1].split('/').map(encodeURIComponent).join('/'), cap=s.replace(/`[^`]+`/,'').replace(/\*\*/g,'').trim();
+        return `<figure><img loading="lazy" src="${src}" data-z="${src}" data-cap="${esc(cap)}"><figcaption>${esc(cap)}</figcaption></figure>`}
+      return `<p class="lead">${inl(s)}</p>`}
+    if(m=b.match(/^(?:\*\*)?\[(\d+):(\d\d):(\d\d)\](?:\*\*)?\s*([\s\S]*)$/)) return `<p><span class="ts" data-play="${+m[1]*3600+ +m[2]*60+ +m[3]}" title="从这里播放原视频">${m[1]}:${m[2]}:${m[3]}</span>${inl(m[4])}</p>`;
+    if(first){first=false;return `<p class="lead">${inl(b)}</p>`}
+    return `<p>${inl(b)}</p>`}).join('');
+}
+async function textView(id,what){const v=V(id), response=await fetch(`/app/text?id=${id}&what=${what}`);
+  if(!response.ok){
+    const msg=what==='timeline'?'未找到时间轴。':'未找到转写稿，请重新选择视频并开始语音转文字。';
+    if(EMBEDV) throw new Error(msg);
+    toast(msg);return
+  }
+  const t=await response.text();
+  viewer((what==='timeline'?'时间轴 · ':'转写稿 · ')+nice(v).t,'',`<div class="vbody" id="vb"><div class="doc">${mdHTML(t,what==='timeline'?`/view/${id}/`:'')}</div></div>`,id,what==='timeline'?'timeline':'trans');
+  bindZoom($('#vb')); bindPlay($('#vb'),id)}
+
+// ---------- 设置页、密钥
+function place(pop,anchor,o){const r=anchor.getBoundingClientRect();o=o||{};pop.style.top=(r.bottom+6)+'px';
+  pop.style.left=o.left?r.left+'px':'auto';pop.style.right=o.left?'auto':(innerWidth-r.right)+'px';pop.style.minWidth=o.fit?r.width+'px':'';
+  pop.style.transformOrigin=o.left?'top left':'top right';pop.classList.add('show')}
+// items: [{v, t, tip, danger, on}]；带 on 的是单选（当前项前面打勾）。再点一次同一个按钮就是收起
+function menu(anchor,items,onPick,o){const p=$('#pop');
+  if(p.classList.contains('show')&&menu.a===anchor){p.classList.remove('show');menu.a=null;return}
+  menu.a=anchor; p.className='pop menu'; p.dataset.w='menu';
+  p.innerHTML=items.map(it=>`<button data-m="${esc(it.v)}" class="${it.danger?'danger':''} ${it.on?'on':''}" title="${esc(it.tip||'')}">${esc(it.t)}</button>`).join('');
+  p.onclick=e=>{const b=e.target.closest('[data-m]'); if(!b) return; p.classList.remove('show'); p.onclick=null; menu.a=null; onPick(b.dataset.m)};
+  place(p,anchor,o)}
+function setRender(){
+  const check=(key,on,label,tip,note='')=>`<button class="tog plain ${on?'on':''}" data-setting="${key}" aria-pressed="${on}" title="${tip}">
+    <span class="cb ${on?'on':''}">${CHECK}</span><span>${label}</span>${note?`<small>${note}</small>`:''}</button>`;
+  const external=S.replay_source==='haoxue', source=external?'好学'+(S.replay_script?' · '+S.replay_script:''):'教学网（内置）';
+  $('#setp').innerHTML=`<div class="setcol">
+  <section class="setting"><h4>主题颜色</h4>
+    <div class="swatches">${Object.entries(THEMES).map(([id,name])=>`<button class="swatch" data-theme="${id}" aria-label="${name}" aria-pressed="${id===theme}"><i>${CHECK}</i></button>`).join('')}</div></section>
+  <section class="setting"><h4>截取关键帧</h4>
+    <div class="checks">
+      ${check('parallel',S.parallel>1,'并行处理','关闭时逐个截取。并行处理会增加处理器负荷','同时处理 2 个视频')}
+      ${check('heat_limit',S.heat_limit!==0,'过热保护','最热三处的平均温度经平滑后，达到 82°C 时减速，90°C 时暂停，降至 78°C 后继续。单处达到 95°C 时立即暂停','90°C 暂停')}
+      ${check('fast',S.fast===true,'快速模式','仅分析视频关键帧，可能遗漏短暂显示的幻灯片，推拉黑板的跟踪也较粗略','可能漏截短暂画面')}
+      ${check('preset',S.preset!==false,'预设布局','教室小窗在右上角，电脑小窗在右下角。其他布局请关闭此项','适用于北大录播')}
+    </div></section>
+  <section>
+    <div class="setting"><h4>语音转录</h4>
+      <div class="set-actions"><button class="btn sm" id="kfile" title="选择从百炼控制台下载的 CSV 文件">${S.key.file?'更换密钥…':'选择密钥…'}</button>
+        ${S.key.file?`<button class="btn sm danger" id="kclear" title="仅移除对该文件的引用，文件本身不会被删除">移除</button><span class="set-note" title="${esc(S.key.file)}&#10;仅记录文件位置，不保存其内容">${S.key.ok?esc(S.key.file):'密钥文件无效，请重新选择'}</span>`:''}</div></div>
+    <div class="setting"><h4>回放来源</h4>
+      <div class="set-actions"><button class="btn sm" id="rsrc" title="选择其他回放来源的脚本，仅记录脚本位置">选择脚本…</button>
+        <button class="btn sm ghost" id="rsrc0" title="恢复内置教学网，保留脚本文件" ${external?'':'disabled'}>重置</button><span class="set-note" title="${esc(source)}">${esc(source)}</span></div></div>
+  </section>
+  <section class="setting"><h4>确认提示</h4>
+    <div class="checks">
+      ${check('ask_board',S.ask_board!==false,'截取关键帧前确认选项','开始截取前弹出选项窗口，可临时调整过热保护、快速模式和预设布局')}
+      ${check('ask_drop',S.ask_drop!==false,'删除板书或幻灯片前确认','在查看页删除板书或幻灯片前确认。图片文件不会被删除，可随时恢复')}
+      ${check('ask_trans',S.ask_trans===true,'提交语音转录前确认','默认关闭。关闭时直接提交，使用各文件夹已保存的提示词。提交后即消耗额度或产生费用')}
+    </div></section>
+  <section class="setting"><h4>依赖组件</h4><div id="component-panel"></div></section>
+  <a class="license-link" href="/LICENSE" target="_blank" rel="noopener">MIT 许可证</a></div>`;
+  renderComponents();
+  const swatches=$('#setp').querySelectorAll('.swatch');
+  for(const b of swatches) b.onclick=()=>{
+    applyTheme(b.dataset.theme);
+    for(const item of swatches) item.setAttribute('aria-pressed',item===b);
+    try{localStorage.setItem('theme',theme)}catch(e){}
+  };
+  const rsrc=async body=>{const x=await post('/app/replay/script',body); if(x.canceled) return; toast(x.ok?`已切换：现在通过${x.name}下载回放`:(x.error||'切换未成功'))};
+  $('#rsrc').onclick=async()=>{let body={pick:true}; if(NATIVE){const p=await nativePick('pickFile','选择回放来源脚本'); if(!p) return; body={path:p}} rsrc(body)};
+  $('#rsrc0').onclick=()=>rsrc({clear:true});
+  for(const b of $('#setp').querySelectorAll('[data-setting]')){
+    b.onclick=()=>{
+      const key=b.dataset.setting, on=b.getAttribute('aria-pressed')!=='true';
+      const value=key==='parallel'?(on?2:1):key==='heat_limit'?(on?90:0):on;
+      return post('/app/settings',{[key]:value})};
+  }
+  $('#kfile').onclick=async()=>{let body={pick:true};
+    if(NATIVE){const p=await nativePick('pickFile','选择从百炼控制台下载的 CSV 密钥文件'); if(!p) return; body={path:p}}
+    const x=await post('/app/keyfile',body); if(x.canceled) return; toast(x.ok?'已设置':(x.error||'操作失败'))};
+  const kc=$('#kclear'); if(kc) kc.onclick=async()=>{const r=await post('/app/keyfile',{clear:true});if(!r.ok)toast(r.error||'移除失败')};
+}
+// ---------- 依赖组件：只检查本机已有的；缺少的在点击后才安装（原生界面里是同样的一栏）
+let componentState=null,componentLoading=null;
+function loadComponents(){
+  if(!componentLoading) componentLoading=fetch('/app/components').then(r=>r.ok?r.json():null).then(c=>{
+    if(c){componentState=c;renderComponents()} return c
+  }).catch(()=>null).finally(()=>{componentLoading=null});
+  return componentLoading
+}
+const refreshLocal=$('#refresh-local');
+// 与设置项分开，避免后台状态变化时重建说明页或重置阅读位置。
+function showGuide(open){
+  const frame=$('#guide-frame');
+  $('#show-guide').setAttribute('aria-pressed',open);
+  $('#show-options').setAttribute('aria-pressed',!open);
+  $('#setp').hidden=refreshLocal.hidden=open;
+  frame.hidden=!open;
+  if(open){
+    const src='/guide/index.html?theme='+theme;
+    if(frame.getAttribute('src')!==src) frame.src=src;
+    frame.focus();
+  }
+}
+$('#show-options').onclick=()=>showGuide(false);
+$('#show-guide').onclick=()=>showGuide(true);
+// 纯浏览器页面没有可替换的独立 App，仅执行本地刷新。
+refreshLocal.onclick=async()=>{
+  if(!S||refreshLocal.disabled)return;
+  refreshLocal.disabled=true;
+  refreshLocal.setAttribute('aria-busy','true');
+  try{
+    // 本地扫描完成后由长轮询更新列表，组件检测则在后台继续运行。
+    const [scan,check]=await Promise.all([post('/app/rescan').catch(()=>null),post('/app/components/refresh').catch(()=>null)]);
+    if(componentLoading)await componentLoading;
+    let status=await loadComponents();
+    for(let n=0;status?.checking&&n<60;n++){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      status=await loadComponents()
+    }
+    const messages=[];
+    if(!scan?.ok)messages.push('视频列表刷新失败');
+    if(!check?.ok||!status)messages.push('组件检查失败');
+    else if(status.busy)messages.push('组件正在安装，请稍后刷新');
+    else if(status.checking)messages.push('组件仍在检查中');
+    toast(messages.join('，')||'已刷新视频列表和依赖组件')
+  }finally{refreshLocal.disabled=false;refreshLocal.removeAttribute('aria-busy')}
+};
+function renderComponents(){
+  const p=$('#component-panel'); if(!p) return;
+  const c=componentState; if(!c){p.innerHTML='<span class="set-note">正在检查…</span>';return}
+  const sig=JSON.stringify(c); if(p.dataset.sig===sig) return; p.dataset.sig=sig;
+  // 名称下方显示版本、安装进度或错误原因，行末显示状态或操作。
+  const row=(title,info,bad,action)=>`<div class="component-row"><span class="component-name">${esc(title)}</span><span class="component-detail ${bad?'component-error':''}" title="${esc(info)}">${esc(info)}</span>${action||''}</div>`;
+  const ok='<span class="component-ok">已就绪</span>';
+  const rows=c.items.map(x=>{const j=c.jobs[x.id]||{}, active=j.status==='installing', failed=j.status==='failed';
+    const info=active?j.message:failed?j.error:x.ready?(x.version?'版本 '+x.version:x.detail):x.description;
+    const action=active?`<button class="btn sm" data-component-cancel="${esc(x.id)}">取消</button>`:x.ready?ok:`<button class="btn sm" data-component="${esc(x.id)}" title="${esc(x.how||'')}" ${!x.can_install||c.checking?'disabled':''}>${failed||j.status==='canceled'?'重试':'安装'}</button>`;
+    return row(x.title,info,failed&&!active,action)}).join('');
+  p.title=`Python ${c.python.version}，组件保存在 ${c.root}`;
+  p.innerHTML=rows;
+  p.querySelectorAll('[data-component]').forEach(b=>b.onclick=async()=>{b.disabled=true; const r=await post('/app/components/install',{groups:[b.dataset.component]}); if(!r.ok) toast(r.error?.msg||r.error||'无法开始安装'); loadComponents()});
+  p.querySelectorAll('[data-component-cancel]').forEach(b=>b.onclick=async()=>{b.disabled=true; await post('/app/components/cancel',{group:b.dataset.componentCancel}); loadComponents()});
+}
+setInterval(()=>{if(tab==='set'&&!refreshLocal.disabled)loadComponents()},1200);
+
+$('#compdot').onclick=()=>{showGuide(false); switchTab('set'); setTimeout(()=>{const p=$('#component-panel'); if(p) p.scrollIntoView({block:'start',behavior:'smooth'})},60)};
+document.addEventListener('mousedown',e=>{if(!e.target.closest('#pop')&&!e.target.closest('[data-menu]')){$('#pop').classList.remove('show');menu.a=null}});
+poll();
+
+if(location.hash==='#download'){setTimeout(()=>document.querySelector('[data-tab=dl]').click(),0)}
+</script></body></html>
