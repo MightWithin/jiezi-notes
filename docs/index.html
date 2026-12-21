@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafaf5">
-  <meta name="description" content="下载 macOS 版芥子听课，从课程录像中提取板书和幻灯片，将课堂语音转为文字。">
-  <title>芥子听课 · macOS 版下载</title>
+  <meta name="description" content="下载芥子听课的 Mac 版或 Windows 版，从课程录像中提取板书和幻灯片，将课堂语音转为文字。">
+  <title>芥子听课 · Mac 与 Windows 版下载</title>
   <link rel="icon" href="./icon.png" type="image/png">
   <style>
     :root {
@@ -87,14 +87,20 @@
       letter-spacing: .08em;
       text-indent: .08em;
     }
+    .downloads {
+      display: grid;
+      grid-template-columns: repeat(2, 14rem);
+      justify-content: center;
+      gap: 1.25rem;
+      margin-top: clamp(1.25rem, 3.5vh, 2rem);
+    }
     .download {
-      display: inline-flex;
+      display: flex;
       align-items: center;
       justify-content: center;
       gap: .7rem;
-      margin-top: clamp(1rem, 3vh, 2rem);
       min-height: 3.625rem;
-      padding: .85rem 2.15rem;
+      padding: .85rem 1rem;
       border-radius: 2rem;
       background: var(--green);
       color: white;
@@ -113,8 +119,7 @@
       display: flex;
       justify-content: center;
       align-items: baseline;
-      flex-wrap: wrap;
-      margin-top: 1rem;
+      margin-top: .75rem;
       font-size: .9rem;
       color: var(--muted);
     }
@@ -122,7 +127,7 @@
     dialog {
       color: var(--ink);
       background: var(--paper);
-      width: min(28rem, 100% - 2rem);
+      width: min(31rem, 100% - 2rem);
       max-height: 88vh;
       padding: clamp(1.3rem, 5vw, 2rem);
       border: 0;
@@ -141,7 +146,8 @@
       border-radius: 50%;
     }
     .close:hover { background: #e3efe6; }
-    dialog p, dialog ol { color: #405d54; margin: 1rem 0 0; }
+    dialog h3 { margin: 1.25rem 0 0; font-size: 1.05rem; }
+    dialog p, dialog ol { color: #405d54; margin: .5rem 0 0; }
     dialog ol { padding-left: 1.45rem; }
     dialog li { margin-bottom: .75rem; padding-left: .2rem; }
     dialog li::marker { font-weight: 600; color: var(--green); }
@@ -154,11 +160,16 @@
       .download { min-height: 3.4rem; font-size: 1.0625rem; }
       .details { font-size: .85rem; }
     }
+    @media (max-width: 33rem) {
+      .downloads { grid-template-columns: min(14rem, 100%); gap: 1.15rem; }
+      .details { margin-top: .45rem; }
+    }
     @media (max-height: 43rem) {
       nav { padding-top: .55rem; }
       main { padding-top: .65rem; }
       .icon { width: min(22vh, 9rem); }
-      .details { margin-top: .75rem; }
+      .downloads { margin-top: 1rem; }
+      .details { margin-top: .4rem; }
       .download { min-height: 3.125rem; padding-block: .6rem; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -183,15 +194,29 @@
       <div>
         <img class="icon" src="./icon.png" width="512" height="512" alt="">
         <h1>芥子听课</h1>
-        <!-- 首次安装固定使用公证 DMG，后续的 Sparkle 更新可能只提供 ZIP。 -->
-        <a class="download" href="https://github.com/MightWithin/jiezi-notes/releases/download/v1.2.0/JieziTingke-1.2.0.dmg"
-           download="JieziTingke-1.2.0.dmg" aria-describedby="requirements">
-          <svg width="22" height="24" viewBox="0 0 24 26" fill="currentColor" aria-hidden="true">
-            <path d="M17.55.6c.12 1.52-.52 3.09-1.41 4.17-1 1.2-2.55 2.04-4.08 1.92-.17-1.48.57-3.08 1.49-4.11A6.02 6.02 0 0 1 17.55.6ZM22.34 18.56a14.58 14.58 0 0 1-1.96 4.04c-1.12 1.61-2.29 3.11-4.11 3.14-1.78.04-2.35-1.02-4.39-1.02-2.04 0-2.67.99-4.35 1.06-1.74.06-3.06-1.74-4.18-3.34-2.27-3.29-4.03-9.32-1.7-13.34 1.16-2 3.23-3.26 5.48-3.3 1.71-.03 3.33 1.16 4.38 1.16 1.04 0 3-1.44 5.06-1.23a6.25 6.25 0 0 1 4.87 2.64c-.13.08-2.89 1.7-2.86 5.05.05 4.01 3.72 5.12 3.76 5.14Z"/>
-          </svg>
-          下载 Mac 版
-        </a>
-        <p class="details" id="requirements"><span>v1.2.0</span><span>macOS 14+</span></p>
+        <!-- 两端固定到各自的安装文件，避免 latest 指向 Sparkle 更新包。 -->
+        <div class="downloads">
+          <div>
+            <a class="download" href="https://github.com/MightWithin/jiezi-notes/releases/download/v1.2.0/JieziTingke-1.2.0.dmg"
+               download="JieziTingke-1.2.0.dmg" aria-describedby="mac-requirements">
+              <svg width="22" height="24" viewBox="0 0 24 26" fill="currentColor" aria-hidden="true">
+                <path d="M17.55.6c.12 1.52-.52 3.09-1.41 4.17-1 1.2-2.55 2.04-4.08 1.92-.17-1.48.57-3.08 1.49-4.11A6.02 6.02 0 0 1 17.55.6ZM22.34 18.56a14.58 14.58 0 0 1-1.96 4.04c-1.12 1.61-2.29 3.11-4.11 3.14-1.78.04-2.35-1.02-4.39-1.02-2.04 0-2.67.99-4.35 1.06-1.74.06-3.06-1.74-4.18-3.34-2.27-3.29-4.03-9.32-1.7-13.34 1.16-2 3.23-3.26 5.48-3.3 1.71-.03 3.33 1.16 4.38 1.16 1.04 0 3-1.44 5.06-1.23a6.25 6.25 0 0 1 4.87 2.64c-.13.08-2.89 1.7-2.86 5.05.05 4.01 3.72 5.12 3.76 5.14Z"/>
+              </svg>
+              下载 Mac 版
+            </a>
+            <p class="details" id="mac-requirements"><span>v1.2.0</span><span>macOS 14+</span></p>
+          </div>
+          <div>
+            <a class="download" href="https://github.com/MightWithin/jiezi-notes/releases/download/v1.2.0-win-beta/JieziTingke-1.0.0-beta-windows-x64.exe"
+               download="JieziTingke-1.0.0-beta-windows-x64.exe" aria-describedby="win-requirements">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path d="M0 0h9.3v9.3H0zM10.7 0H20v9.3h-9.3zM0 10.7h9.3V20H0zM10.7 10.7H20V20h-9.3z"/>
+              </svg>
+              下载 Windows 版
+            </a>
+            <p class="details" id="win-requirements"><span>v1.0.0 Beta</span><span>Windows x64</span></p>
+          </div>
+        </div>
       </div>
     </main>
   </div>
@@ -207,14 +232,21 @@
         </button>
       </form>
     </header>
+    <h3>Mac</h3>
     <p>适用于 macOS 14 及以上版本，支持 Apple 芯片和 Intel 处理器。</p>
     <ol>
-      <li>打开下载的 DMG，将「芥子听课」拖到「应用程序」文件夹。</li>
-      <li>从「应用程序」打开「芥子听课」。如提示未找到 Python，请先安装
+      <li>打开 DMG，将「芥子听课」拖到「应用程序」文件夹，再从该文件夹打开。</li>
+      <li>如提示未找到 Python，请安装
         <a href="https://www.python.org/downloads/macos/" target="_blank" rel="noopener noreferrer">Python 3.9 或更高版本</a>，再重新打开应用。</li>
-      <li>在「设置」的「依赖组件」中安装缺少的组件，然后回到首页添加录像文件夹。</li>
+      <li>后续可点击设置页左下角的刷新按钮检查更新。</li>
     </ol>
-    <p class="update">已安装独立版的用户可点击设置页左下角的刷新按钮检查更新。</p>
+    <h3>Windows 测试版</h3>
+    <p>适用于 Windows 10 和 11 的 x64 设备。</p>
+    <ol>
+      <li>双击下载的 EXE 即可启动，无需解压或另装 Python。测试版尚未签名。</li>
+      <li>更新时，请等任务完成并退出旧版，再下载并打开新版 EXE。</li>
+    </ol>
+    <p class="update">首次使用时，在「设置 → 依赖组件」中安装所需组件，再回到首页添加录像文件夹。</p>
   </dialog>
   <script>
     const guide = document.getElementById('install');
