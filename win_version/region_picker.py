@@ -48,7 +48,8 @@ def grab(i, t, width=VIEW_W):
 
 def settings_paths(i):
     v = VIDEOS[i]; d = os.path.dirname(v["path"]); stem = os.path.splitext(v["name"])[0]
-    return os.path.join(d, stem + ".区域.json"), os.path.join(d, slide_capture.SETTINGS_NAME)
+    from video_results import region_file
+    return str(region_file(v["path"])), os.path.join(d, slide_capture.SETTINGS_NAME)
 
 
 def column_boards(c):
@@ -138,6 +139,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            elif u.path == "/themes.css":
+                with open(os.path.join(os.path.dirname(__file__), "themes.css"), "rb") as f:
+                    self._send(200, f.read(), "text/css; charset=utf-8")
             elif u.path == "/api/videos":
                 self._send(200, [dict(name=v["name"], w=v["w"], h=v["h"], dur=v["dur"]) for v in VIDEOS])
             elif u.path == "/api/frame":
@@ -166,41 +170,31 @@ class Handler(BaseHTTPRequestHandler):
 
 
 PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>框选黑板和幻灯片的位置</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/themes.css">
+<script>document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')||'green'</script>
 <style>
-:root{
-  --bg:#f5f4f0; --panel:#ffffff; --panel2:#faf9f6; --line:#dedcd4; --line2:#ecebe5;
-  --ink:#1d1f1e; --ink2:#4f5551; --ink3:#767c78;
-  --accent:#1f6b52; --accent-ink:#ffffff; --accent-soft:#e3f0ea;
-  --warn:#8f5206; --warn-soft:#fbf0dc; --bad:#b3372b;
-  --board:#2da44e; --ppt:#d4760a;
-  --shadow:0 1px 2px rgba(20,24,22,.05),0 8px 24px rgba(20,24,22,.06); --ease:cubic-bezier(.2,.8,.2,1);
-}
-@media (prefers-color-scheme:dark){:root{
-  --bg:#161816; --panel:#1f2220; --panel2:#242725; --line:#353a35; --line2:#2a2e2a;
-  --ink:#ecefec; --ink2:#b4bbb6; --ink3:#8b928d;
-  --accent:#58b894; --accent-ink:#0f1a15; --accent-soft:#1d3229;
-  --warn:#e0a955; --warn-soft:#372b16; --bad:#ef8377;
-  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 28px rgba(0,0,0,.35);
-}}
+:root{--board:#2da44e; --ppt:#d4760a}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;cursor:default}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+button:disabled{cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .num{font-variant-numeric:tabular-nums} .sp{flex:1}
 .btn{height:36px;padding:0 14px;border-radius:10px;background:var(--line2);display:inline-flex;align-items:center;gap:7px;font-weight:500;
   transition:transform .08s var(--ease),background .15s,filter .15s;white-space:nowrap}
-.btn:hover{filter:brightness(.95)} .btn:active{transform:scale(.965)}
+.btn:enabled:hover{background:color-mix(in srgb,var(--ink) 9%,var(--line2))} .btn:enabled:active{transform:scale(.965)}
 .btn.primary{background:var(--accent);color:var(--accent-ink);font-weight:600}
-.btn.primary:hover{filter:brightness(1.07)}
-.btn.ghost{background:transparent;color:var(--ink2)} .btn.ghost:hover{background:var(--line2);color:var(--ink);filter:none}
+.btn.primary:enabled:hover{background:color-mix(in srgb,var(--ink) 16%,var(--accent))}
+.btn.ghost{background:transparent;color:var(--ink2)} .btn.ghost:enabled:hover{background:var(--hover);color:var(--ink);filter:none}
 .btn.big{height:44px;padding:0 24px;font-size:16px;border-radius:12px}
 .btn.sm{height:32px;padding:0 11px;font-size:14px;border-radius:9px}
 .btn.danger{color:var(--bad)}
 .segs{display:inline-flex;border-radius:11px;background:var(--line2);padding:3px;gap:2px}
 .segs button{height:32px;padding:0 14px;font-weight:500;color:var(--ink2);border-radius:8px;transition:background .15s,color .15s;display:inline-flex;align-items:center;gap:8px}
-.segs button:hover{color:var(--ink)}
+.segs button:enabled:hover{color:var(--ink);box-shadow:inset 0 0 0 20px var(--hover)}
 .segs button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .dot{width:11px;height:11px;border-radius:3px;display:inline-block;border:2px solid currentColor}
 header{display:flex;align-items:center;gap:12px;padding:14px 24px 12px;flex:none;flex-wrap:wrap}
@@ -208,16 +202,16 @@ header h1{font-size:20px;font-weight:650;margin:0}
 select{font:inherit;font-weight:500;color:var(--ink);height:36px;padding:0 34px 0 14px;border-radius:10px;border:0;max-width:440px;cursor:pointer;
   -webkit-appearance:none;appearance:none;text-overflow:ellipsis;
   background:var(--line2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5l3.5 3.5 3.5-3.5' fill='none' stroke='%23808680' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center}
-select:hover{filter:brightness(.95)}
+select:enabled:hover{background-color:color-mix(in srgb,var(--ink) 9%,var(--line2))}
 #msg{color:var(--ink2);font-size:14px}
 main{flex:1;min-height:0;display:flex;gap:16px;padding:2px 24px 20px;align-items:flex-start;overflow:auto}
 #left{flex:1;min-width:0} #right{width:340px;flex:none;display:flex;flex-direction:column;gap:12px}
 .bar{display:flex;gap:10px;align-items:center;margin:0 0 10px;flex-wrap:wrap}
 .tabs{gap:8px}
 .tab{height:34px;padding:0 13px;border-radius:999px;font-weight:500;color:var(--ink2);transition:background .15s}
-.tab:hover{background:var(--line2)} .tab.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.tab:enabled:hover{box-shadow:inset 0 0 0 18px var(--hover)} .tab.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
 #tm{font-size:16px;font-weight:600;width:84px}
-input[type=range]{flex:1;min-width:180px;accent-color:var(--accent);height:28px}
+input[type=range]{flex:1;min-width:180px;accent-color:var(--accent-mark);height:28px}
 #wrap{position:relative;background:#000;line-height:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow);min-height:200px}
 #img{width:100%;display:block} #cv{position:absolute;left:0;top:0;width:100%;height:100%;cursor:crosshair}
 #load{position:absolute;inset:0;display:grid;place-items:center;color:#cfd4d0;font-size:15px;line-height:1.5;pointer-events:none}
@@ -226,20 +220,26 @@ input[type=range]{flex:1;min-width:180px;accent-color:var(--accent);height:28px}
 .card h3{margin:0 0 8px;font-size:15.5px}
 .card ol{margin:0;padding-left:20px;color:var(--ink2);font-size:14.5px;line-height:1.65} .card li{margin:4px 0}
 details summary{cursor:pointer;font-weight:650;font-size:15.5px;list-style:none;display:flex;align-items:center;gap:6px}
+details summary:hover{color:var(--accent)}
 details summary::before{content:"›";display:inline-block;transition:transform .15s;color:var(--ink3);font-size:17px}
 details[open] summary::before{transform:rotate(90deg)} details[open] summary{margin-bottom:8px}
 .reg{border-left:4px solid var(--board);border-radius:4px 10px 10px 4px;padding:8px 8px 10px 12px;margin:8px 0 0;transition:background .15s}
+.reg,.reg input[type=checkbox],.reg label:has(input[type=checkbox]),.scope input,input[type=range]{cursor:pointer}
+.reg:hover{background:var(--hover)}
+.reg.sel:hover{background:color-mix(in srgb,var(--ink) 9%,var(--line2))}
 .reg.ppt{border-left-color:var(--ppt)} .reg.sel{background:var(--line2)}
 .reg .top{display:flex;align-items:center;gap:8px;font-weight:600}
 .reg .opt{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--ink2);font-size:14.5px;flex-wrap:wrap}
 .reg input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
 .reg input[type=number],.reg input[type=text]{font:inherit;color:var(--ink);height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--panel);user-select:text;-webkit-user-select:text}
+.reg input:is([type=number],[type=text]):hover{border-color:var(--ink3)}
 .reg input[type=number]{width:54px} .reg input[type=text]{width:170px}
 .reg label{display:inline-flex;align-items:center;gap:7px}
 .scope{display:flex;flex-direction:column;gap:2px;margin:0 -4px 12px}
 .scope label{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:10px;cursor:pointer;transition:background .15s}
 .scope label:hover{background:var(--line2)}
 .scope label:has(input:checked){background:var(--accent-soft);color:var(--accent);font-weight:550}
+.tab.on:enabled:hover,.scope label:has(input:checked):hover{box-shadow:var(--selected-edge)}
 .scope input{accent-color:var(--accent);width:17px;height:17px;margin:0}
 #saved{color:var(--ink3);font-size:13.5px;margin-top:10px;word-break:break-all;user-select:text;-webkit-user-select:text}
 .scrim{position:fixed;inset:0;background:rgba(15,18,16,.45);display:none;place-items:center;z-index:20}
@@ -251,7 +251,7 @@ details[open] summary::before{transform:rotate(90deg)} details[open] summary{mar
 #tbody{overflow:auto;flex:1;min-height:120px;margin:10px 0 14px}
 #tbody figure{margin:0 0 14px} #tbody img{width:100%;display:block;border-radius:9px;border:1px solid var(--line)}
 #tbody figcaption{color:var(--ink2);font-size:14px;margin-bottom:6px;font-weight:600}
-.pbar{height:8px;border-radius:4px;background:var(--line2);overflow:hidden;margin:14px 0 8px} .pbar b{display:block;height:100%;background:var(--accent);width:0;transition:width .5s linear}
+.pbar{height:8px;border-radius:4px;background:var(--line2);overflow:hidden;margin:14px 0 8px} .pbar b{display:block;height:100%;background:var(--accent-mark);width:0;transition:width .5s linear}
 .tnote{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 13px;font-size:14.5px;margin-bottom:12px}
 @media (max-width:1000px){main{flex-direction:column} #right{width:100%}}
 </style></head><body>
@@ -281,7 +281,7 @@ details[open] summary::before{transform:rotate(90deg)} details[open] summary{mar
    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" id="try">试截一段</button>
     <select id="trylen" style="height:36px" title="从时间条当前位置往后试多长"><option value="180">3 分钟</option><option value="480">8 分钟</option><option value="900">15 分钟</option></select></div>
    <div class="hint" style="margin-top:6px">无需先保存。按当前的框，从时间条所在位置起试截一段，以检查框选是否准确。</div></div>
-  <div class="hint">保存后在此后截取板书时生效。已截取过的视频不会自动重截；如需重截，请返回列表勾选该视频，并勾选「重新截取已有板书」。</div>
+  <div class="hint">保存后在此后截取板书时生效。已截取过的视频不会自动重截；如需重截，请返回列表勾选该视频，并勾选「重截关键帧」。</div>
   <div id="saved"></div></div>
  <div class="card"><details id="help"><summary>怎么框</summary><ol>
   <li>拖时间条，找一帧黑板（或幻灯片）看得清楚的画面。</li>

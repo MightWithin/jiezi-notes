@@ -1,0 +1,38 @@
+/* 主页、查看页与框选页共用。每个色样也用对应主题的实际前景与底色。 */
+:root {
+  color-scheme: light dark;
+  --bg:#f1f1f1; --panel:#ffffff; --panel2:#f3f3f3; --line:#dedede; --line2:#e9e9e9;
+  --ink:#242424; --ink2:#535353; --ink3:#676767;
+  --warn:#8f5206; --warn-soft:#fbf0dc; --bad:#b3372b; --bad-soft:#fbe9e6;
+  --shadow:0 1px 2px rgba(24,24,24,.05),0 8px 24px rgba(24,24,24,.06);
+  --lift:0 1px 2px rgba(24,24,24,.05);
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --row-base:#f7f7f7; --row-hover:#ededed; --row-selected:#ffffff; --row-selected-hover:#fbfbfb;
+  --hover:color-mix(in srgb,var(--ink) 9%,transparent);
+}
+:root, [data-theme="green"] { --light:#1f6b52; --dark:#58b894; --soft-light:#e3f0ea; --soft-dark:#1d3229; --dark-ink:#0f1a15; --mark-light:#1f6b52; }
+[data-theme="blue"] { --light:#1468e3; --dark:#70c2ff; --soft-light:#eaf4ff; --soft-dark:#14375b; --dark-ink:#062541; --mark-light:#2587ff; }
+[data-theme="purple"] { --light:#8143eb; --dark:#c5a1ff; --soft-light:#f5efff; --soft-dark:#3c275a; --dark-ink:#230c42; --mark-light:#9959ff; }
+[data-theme="rose"] { --light:#d12565; --dark:#ff94b5; --soft-light:#fff0f4; --soft-dark:#502439; --dark-ink:#420f26; --mark-light:#f84a85; }
+[data-theme="amber"] { --light:#be4b00; --dark:#ffc15a; --soft-light:#fff4de; --soft-dark:#4d3214; --dark-ink:#331e03; --mark-light:#ef6b00; }
+[data-theme="graphite"] { --light:#596f94; --dark:#b7cffb; --soft-light:#f0f5ff; --soft-dark:#2c3852; --dark-ink:#141e34; --mark-light:#728cb9; }
+:root, [data-theme] {
+  --accent:var(--light); --accent-mark:var(--mark-light); --accent-soft:var(--soft-light); --accent-ink:#ffffff;
+  --selected-edge:inset 0 0 0 1px color-mix(in srgb,var(--accent) 42%,transparent);
+  --accent-line:color-mix(in srgb, var(--accent) 32%, transparent);
+  --hover-ring:color-mix(in srgb,var(--accent) 60%,transparent);
+  --ok:var(--accent);
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --row-base:#232323; --row-hover:#292929; --row-selected:#2f2f2f; --row-selected-hover:#353535;
+    --bg:#191919; --panel:#232323; --panel2:#2a2a2a; --line:#3e3e3e; --line2:#303030;
+    --ink:#f0f0f0; --ink2:#c6c6c6; --ink3:#aaaaaa;
+    --warn:#e0a955; --warn-soft:#372b16; --bad:#ef8377; --bad-soft:#3a1f1c;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 28px rgba(0,0,0,.35);
+    --lift:0 1px 2px rgba(0,0,0,.25);
+  }
+  :root, [data-theme] {
+    --accent:var(--dark); --accent-mark:var(--dark); --accent-soft:var(--soft-dark); --accent-ink:var(--dark-ink);
+  }
+}

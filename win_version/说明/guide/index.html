@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>芥子听课 · 使用说明</title>
+<link rel="stylesheet" href="/themes.css">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{--pad:clamp(16px,3.6vw,36px);color:var(--ink);background:var(--panel);
+  font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  -webkit-font-smoothing:antialiased;display:flex;flex-direction:column}
+button{padding:0;border:0;background:none;color:var(--ink2);cursor:pointer;font:inherit;border-radius:8px}
+button:enabled:hover{color:var(--ink);background:var(--hover)}
+button:active{opacity:.75}
+button:disabled{cursor:default;opacity:.3}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+header{display:flex;align-items:center;gap:4px;height:56px;flex:none;padding:0 calc(var(--pad) - 10px)}
+header button{font-weight:500;padding:5px 10px;white-space:nowrap}
+header button[aria-pressed=true]{color:var(--accent);background:var(--accent-soft);font-weight:600}
+#more{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#pages{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;
+  overscroll-behavior-x:contain;scrollbar-width:none;-webkit-user-select:none;user-select:none}
+#pages::-webkit-scrollbar{display:none}
+#pages.drag{scroll-snap-type:none}
+#pages.drag *{cursor:grabbing}
+article{flex:0 0 100%;min-width:0;padding:0 var(--pad);scroll-snap-align:start;
+  display:grid;grid-template-rows:minmax(0,1fr) minmax(112px,auto)}
+.stage{min-height:0;min-width:0;background:var(--panel2);border-radius:11px;display:grid;place-items:center;color:var(--ink2)}
+.stage img{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;pointer-events:none}
+.caption{padding:16px 0 10px}
+.caption p{text-wrap:pretty}
+h2{margin:0 0 6px;font-size:19px;line-height:1.4;font-weight:600}
+p{margin:0;color:var(--ink2);line-height:1.75}
+footer,#dots{display:flex;align-items:center;justify-content:center}
+footer{flex:none;gap:14px;padding:0 0 14px}
+.turn{display:grid;place-items:center;width:34px;height:32px}
+#dots button{width:22px;height:30px;display:grid;place-items:center}
+#dots button::before{content:"";height:7px;width:7px;border-radius:50%;background:var(--ink3);opacity:.36}
+#dots button[aria-current=step]::before{background:var(--accent);opacity:1}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#manual{min-height:0;overflow-y:auto;padding:6px var(--pad) 32px;overscroll-behavior:contain}
+#manual>div{max-width:720px;margin:auto}
+#manual h1{font-size:22px;margin:0}
+#manual h2{margin:24px 0 10px;font-size:17px}
+#manual h3{margin:16px 0 6px;font-size:15px}
+#manual p{margin:8px 0}
+#manual .item{padding-left:1.35em;text-indent:-1.35em}
+#manual blockquote,#manual pre{white-space:pre-wrap;margin:12px 0;padding:10px 14px;background:var(--panel2);border-radius:8px}
+@media(max-height:540px){header{height:46px}article{grid-template-rows:minmax(0,1fr) minmax(100px,auto)}
+  .caption{padding-top:12px}h2{font-size:17px;margin-bottom:4px}footer{padding-bottom:6px}}
+@media(max-width:610px){article{grid-template-rows:minmax(0,1fr) minmax(132px,auto)}
+  header button{padding:5px 7px}
+  #more svg{display:none}#dots button{width:18px}footer{gap:6px}.caption{padding-top:12px}}
+@media(max-height:395px),(max-width:360px){article{display:block;overflow-y:auto}
+  .stage{height:max(140px,48vh)}.caption{padding-bottom:10px}}
+</style>
+</head>
+<body>
+<header>
+  <button id="keys" aria-pressed="true">配置 API</button>
+  <button id="quick" aria-pressed="false">快速入门</button>
+  <button id="more" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>完整说明</button>
+</header>
+<main aria-label="使用说明" aria-roledescription="图文轮播">
+  <div id="pages" tabindex="-1">
+    <article>
+      <div class="stage"><img src="bailian-1.png" alt="百炼控制台右上角登录，下方左侧的 API Key 入口" draggable="false"></div>
+      <div class="caption">
+        <h2>登录阿里云百炼</h2>
+        <p>仅语音转文字需要密钥。只截取关键帧可直接查看「快速入门」。登录<a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener noreferrer">阿里云百炼控制台 ↗</a>，点击左下方的「API Key」。当前模型已停止向新用户发放试用额度，已领取的额度仍可使用，直至用完或到期。</p>
+      </div>
+    </article>
+    <article>
+      <div class="stage"><img src="bailian-2.png" alt="华北 2（北京）地域，按量付费栏右侧的创建 API-KEY 按钮" draggable="false"></div>
+      <div class="caption">
+        <h2>创建转录密钥</h2>
+        <p>选择「华北 2（北京）」，点击「创建API-KEY」。无可用试用额度时，转录按音频时长计费，1 小时约 0.79 元，2 小时约 1.58 元。请查看账户余额，余额不足时需要先充值。</p>
+      </div>
+    </article>
+    <article>
+      <div class="stage"><img src="bailian-3.png" alt="创建密钥弹窗中的归属业务空间、描述、权限和确定按钮" draggable="false"></div>
+      <div class="caption">
+        <h2>确认业务空间和权限</h2>
+        <p>选择业务空间，可在「描述」中填写「芥子听课」以便辨认。确认有语音转录所需的权限后，点击「确定」。</p>
+      </div>
+    </article>
+    <article>
+      <div class="stage"><img src="bailian-4.png" alt="创建成功后，在 API 快捷接入窗口右下角下载 CSV 文件" draggable="false"></div>
+      <div class="caption">
+        <h2>下载并保管 CSV 文件</h2>
+        <p>点击右下角的「下载」，保存 CSV 文件后再关闭窗口。请妥善保管 API Key 和密钥文件，切勿分享给他人。窗口关闭后无法再次查看完整密钥。</p>
+      </div>
+    </article>
+    <article>
+      <div class="stage"><img src="key.png" alt="芥子听课设置页的语音转录选项" draggable="false"></div>
+      <div class="caption">
+        <h2>在芥子听课中选择密钥</h2>
+        <p>在「设置 → 语音转录」中点击「选择密钥…」，选中 CSV 文件。应用只记录文件位置，移动文件后请点击「更换密钥…」重新选择。</p>
+      </div>
+    </article>
+    <article id="first-quick">
+      <div class="stage"><img src="download.png" alt="在下载回放页选择课程、保存位置和课次" draggable="false"></div>
+      <div class="caption">
+        <h2>下载课程回放</h2>
+        <p>点击下载图标，在浏览器完成认证后回到应用点击「完成登录」，再选择课程。可下载的课次默认全选。可点击表头方框取消全选，再勾选所需课次。核对保存位置和节数后点击「下载」。课堂教学视频受知识产权保护，未经北京大学授权不得翻录转载。</p>
+      </div>
+    </article>
+    <article>
+      <div class="stage"><img src="process.png" alt="主页左栏添加文件夹，底栏选择处理方式，视频下方查看结果" draggable="false"></div>
+      <div class="caption">
+        <h2>处理录像并查看结果</h2>
+        <p>下载的回放会自动出现在主页。主页为空时点击「选择文件夹…」导入录像。勾选视频和处理方式后点击「开始」。截取时自动识别板书和幻灯片。语音转文字会上传音频，可能产生费用。点击图片数量或「转写稿」查看结果。</p>
+      </div>
+    </article>
+  </div>
+  <footer>
+    <button id="prev" class="turn" aria-label="上一页" title="上一页（←）" disabled><svg width="18" height="18" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+    <div id="dots" aria-label="跳转到指定页面"></div>
+    <button id="next" class="turn" aria-label="下一页" title="下一页（→）"><svg width="18" height="18" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+    <span class="sr" aria-live="polite" id="position"></span>
+  </footer>
+</main>
+<section id="manual" aria-label="完整说明" hidden><div></div></section>
+<script>
+const $=s=>document.querySelector(s);
+document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')||'green';
+const pages=$('#pages'), slides=[...pages.children], manual=$('#manual');
+const firstQuick=slides.indexOf($('#first-quick')), reduced=matchMedia('(prefers-reduced-motion: reduce)');
+// 原生切换页面会重建 WebView。用文件名记住所在章节及两章各自读到的图片。
+const names=slides.map(slide=>slide.querySelector('img').getAttribute('src'));
+const memoryKey='jiezi.guide.position';
+let memory={}, storage, page=0, dragging=null;
+try{
+  storage=window.webkit?.messageHandlers?.native?localStorage:sessionStorage;
+  const saved=JSON.parse(storage.getItem(memoryKey));
+  if(saved && typeof saved==='object') memory=saved;
+}catch{}
+function resume(chapter){
+  const i=names.indexOf(memory[chapter]);
+  return chapter==='quick'?(i>=firstQuick?i:firstQuick):(i>=0&&i<firstQuick?i:0);
+}
+
+function tabs(){
+  $('#quick').setAttribute('aria-pressed',manual.hidden && page>=firstQuick);
+  $('#keys').setAttribute('aria-pressed',manual.hidden && page<firstQuick);
+  $('#more').setAttribute('aria-pressed',!manual.hidden);
+}
+function select(i){
+  page=i;
+  memory.chapter=i<firstQuick?'keys':'quick';
+  memory[memory.chapter]=names[i];
+  try{storage?.setItem(memoryKey,JSON.stringify(memory))}catch{}
+  tabs();
+  $('#prev').disabled=i===0;
+  $('#next').disabled=i===slides.length-1;
+  slides.forEach((slide,n)=>{
+    slide.inert=i!==n;
+    $('#dots').children[n].setAttribute('aria-current',i===n?'step':'false');
+  });
+  $('#position').textContent='第 '+(i+1)+' 页，共 '+slides.length+' 页，'+slides[i].querySelector('h2').textContent;
+}
+function go(i,animate=true){
+  if(!manual.hidden){manual.hidden=true; $('main').hidden=false; animate=false}
+  i=Math.max(0,Math.min(slides.length-1,i));
+  pages.scrollTo({left:i*pages.clientWidth,behavior:animate&&!reduced.matches?'smooth':'instant'});
+  if(!animate||reduced.matches) select(i);
+}
+pages.onscroll=()=>{
+  if(!pages.clientWidth||dragging) return;
+  const n=Math.round(pages.scrollLeft/pages.clientWidth);
+  if(n!==page&&slides[n]) select(n);
+};
+$('#quick').onclick=()=>go(resume('quick'),false);
+$('#keys').onclick=()=>go(resume('keys'),false);
+$('#prev').onclick=()=>go(page-1);
+$('#next').onclick=()=>go(page+1);
+document.addEventListener('keydown',e=>{
+  if(!manual.hidden||e.altKey||e.metaKey||e.ctrlKey) return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+    e.preventDefault();go(page+(e.key==='ArrowRight'?1:-1));
+  }
+});
+
+// 一个横向手势只翻一页，惯性滚动结束后才接收下一次。保留垂直滚动和缩放。
+let travel=0, turned=false, wheelTimer;
+pages.addEventListener('wheel',e=>{
+  if(e.ctrlKey||dragging) return;
+  const delta=e.shiftKey&&!e.deltaX?e.deltaY:e.deltaX;
+  if(!delta||(!e.shiftKey&&Math.abs(delta)<=Math.abs(e.deltaY))) return;
+  e.preventDefault();
+  clearTimeout(wheelTimer);
+  wheelTimer=setTimeout(()=>{travel=0;turned=false},180);
+  if(turned) return;
+  travel+=delta*(e.deltaMode===0?1:e.deltaMode===1?16:pages.clientWidth);
+  if(Math.abs(travel)>=42){turned=true;go(page+Math.sign(travel))}
+},{passive:false});
+
+// 触摸屏使用系统的滚动和吸附。普通鼠标拖动超过阈值才接管点击。
+let origin;
+pages.onpointerdown=e=>{
+  if(e.pointerType==='mouse'&&e.button===0&&!e.target.closest('a')) origin={x:e.clientX,left:pages.scrollLeft};
+};
+pages.onpointermove=e=>{
+  if(!origin||!(e.buttons&1)) return;
+  const dx=origin.x-e.clientX;
+  if(!dragging&&Math.abs(dx)>6){
+    dragging=origin;
+    pages.setPointerCapture(e.pointerId);
+    pages.classList.add('drag');
+  }
+  if(dragging) pages.scrollLeft=origin.left+dx;
+};
+function finishDrag(e){
+  origin=null;
+  if(!dragging) return;
+  const dx=dragging.x-e.clientX;
+  dragging=null;
+  pages.classList.remove('drag');
+  go(page+(e.type==='pointerup'&&Math.abs(dx)>40?Math.sign(dx):0));
+}
+pages.onpointerup=pages.onpointercancel=pages.onlostpointercapture=finishDrag;
+
+slides.forEach((slide,i)=>{
+  const dot=document.createElement('button');
+  dot.title=slide.querySelector('h2').textContent;
+  dot.setAttribute('aria-label','第 '+(i+1)+' 页，'+dot.title);
+  dot.onclick=()=>go(i,false);
+  $('#dots').append(dot);
+  const img=slide.querySelector('img');
+  const missing=()=>img.replaceWith('示例图片未能载入');
+  if(!img.complete) img.onerror=missing;
+  else if(!img.naturalWidth) missing();
+});
+go(resume(memory.chapter),false);
+let width=pages.clientWidth;
+new ResizeObserver(()=>{
+  if(pages.clientWidth && width!==pages.clientWidth){
+    width=pages.clientWidth;
+    if(!dragging) go(page,false);
+  }
+}).observe(pages);
+
+// 只将本地说明映射为标题、正文、提示和代码，文件内容不作为 HTML 执行。
+$('#more').onclick=async()=>{
+  if(!manual.hidden){go(page,false);return}
+  $('main').hidden=true;manual.hidden=false;tabs();
+  const content=$('#manual div');
+  if(content.childElementCount) return;
+  try{
+    const response=await fetch('manual.md');
+    if(!response.ok) throw Error();
+    const lines=(await response.text()).split(/\r?\n/);
+    content.textContent='';
+    let code=null;
+    for(let line of lines){
+      if(line.startsWith('```')){
+        if(code) code=null; else code=content.appendChild(document.createElement('pre'));
+        continue;
+      }
+      if(code){code.textContent+=line+'\n';continue}
+      if(!line.trim()) continue;
+      const heading=line.match(/^(#{1,3}) /), quote=line.startsWith('> ');
+      const el=document.createElement(heading?'h'+heading[1].length:quote?'blockquote':'p');
+      if(/^(-|\d+\.) /.test(line)) el.className='item';
+      line=line.replace(/^(#{1,3}|>) /,'').replace(/^- /,'• ');
+      for(const part of line.split(/(\*\*.+?\*\*|`[^`]+`)/g)){
+        if(part.startsWith('**')) el.appendChild(document.createElement('strong')).textContent=part.slice(2,-2);
+        else if(part.startsWith('`')) el.appendChild(document.createElement('code')).textContent=part.slice(1,-1);
+        else el.append(part);
+      }
+      content.append(el);
+    }
+  }catch{content.textContent='完整说明未能载入，请重新打开。'}
+};
+</script>
+</body>
+</html>

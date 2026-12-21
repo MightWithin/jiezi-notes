@@ -16,10 +16,9 @@ from zipfile import ZipFile
 TOOL = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('NOTES_COMPONENT_ROOT') or Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / 'ZhimaTingke/components/py313-x64')
 GROUPS = {
-    'security': ('安全连接', '用于教学网、语音转写和笔记服务的 HTTPS 证书验证。', ('certifi', 'truststore')),
+    'security': ('安全连接', '用于教学网、语音转录的 HTTPS 证书验证。', ('certifi', 'truststore')),
     'ffmpeg': ('视频处理', '下载回放、读取视频、提取音频和生成预览时需要。', ('ffmpeg',)),
     'vision': ('板书与幻灯片识别', '在本机识别和截取板书、幻灯片；仅做下载或转写时可暂不安装。', ('numpy', 'opencv-python')),
-    'pdf': ('PDF 课件读取', '生成笔记时读取 PDF 课件中的文字；按需安装。', ('pypdf',)),
 }
 
 
@@ -88,6 +87,8 @@ class Components:
         self.downloader = downloader or self._download
         self.detector = detector or self._detect
         self.processes = {}
+        self.checked = threading.Event()
+        self.checked.set()
         self.checking = False
         self.groups = {key: dict(ready=False, version='', detail='正在检查…') for key in GROUPS}
         self.jobs = {key: dict(status='idle', group=key, progress=0, message='', error='') for key in GROUPS}
@@ -130,7 +131,7 @@ class Components:
     def _detect(self):
         code = '''import importlib,json,ssl
 out={}
-for key,names in {'vision':['numpy','cv2'],'pdf':['pypdf'],'security':['certifi','truststore']}.items():
+for key,names in {'vision':['numpy','cv2'],'security':['certifi','truststore']}.items():
  try:
   mods=[importlib.import_module(n) for n in names]
   if key=='security':
@@ -146,7 +147,7 @@ print(json.dumps(out))'''
             result = self._run([self._python(), '-X', 'utf8', '-c', code])
             found = json.loads(result.stdout.strip().splitlines()[-1])
         except Exception:
-            found = {key: dict(ready=False, version='', detail='组件检测失败，请重新检查。') for key in ('vision', 'pdf', 'security')}
+            found = {key: dict(ready=False, version='', detail='组件检测失败，请重新检查。') for key in ('vision', 'security')}
         paths = [shutil.which(name, path=self._env()['PATH']) for name in ('ffmpeg', 'ffprobe')]
         ready, version = all(paths), ''
         if ready:
@@ -164,6 +165,7 @@ print(json.dumps(out))'''
         with self.lock:
             if self.checking or self.busy:
                 return
+            self.checked.clear()
             self.checking = True
         def work():
             try:
@@ -173,8 +175,17 @@ print(json.dumps(out))'''
             finally:
                 with self.lock:
                     self.checking = False
+                    self.checked.set()
                 self._notify()
         threading.Thread(target=work, daemon=True).start()
+
+    def wait_checked(self):
+        return self.checked.wait(timeout=30)
+
+    def ready_state(self, groups):
+        with self.lock:
+            if self.checking: return None
+            return all(self.groups[g]['ready'] for g in groups)
 
     def snapshot(self):
         with self.lock:
@@ -184,7 +195,7 @@ print(json.dumps(out))'''
                     size=sum(self.manifest[p].get('size', 0) for p in packages), **self.groups[key]))
             return dict(ok=True, supported=os.name == 'nt', checking=self.checking, busy=self.busy,
                 python=dict(ready=True, version=sys.version.split()[0], bundled=self._managed_runtime()), root=str(self.root), items=items,
-                jobs={key: dict(value) for key, value in self.jobs.items()}, tex=bool(shutil.which('xelatex')), tex_url='https://miktex.org/download')
+                jobs={key: dict(value) for key, value in self.jobs.items()})
 
     def missing(self, groups):
         with self.lock:
@@ -197,7 +208,7 @@ print(json.dumps(out))'''
         if os.name != 'nt':
             raise ValueError('此下载器仅用于 Windows 64 位版本。')
         if not self._managed_runtime():
-            raise ValueError('请通过新版“芝麻听课.bat”启动，使用随包附带的运行环境。')
+            raise ValueError('请通过新版“芥子听课.bat”启动，使用随包附带的运行环境。')
 
     def start(self, group):
         return self._start([group], strict=True)
@@ -332,7 +343,7 @@ print(json.dumps(out))'''
                     promote(src, self.root / 'ffmpeg')
                 else:
                     # Validate in a fresh process against staged packages before publishing.
-                    names = {'vision': ['numpy', 'cv2'], 'security': ['certifi', 'truststore'], 'pdf': ['pypdf']}[group]
+                    names = {'vision': ['numpy', 'cv2'], 'security': ['certifi', 'truststore']}[group]
                     code = 'import sys,importlib;sys.path.insert(0,sys.argv[1]);[importlib.import_module(n) for n in sys.argv[2:]]'
                     r = self._run([self._python(), '-X', 'utf8', '-c', code, str(payload), *names])
                     if r.returncode:

@@ -17,14 +17,25 @@ PPT 画面另存为幻灯片。支持多块、可上下推拉的黑板。
   5. 去重：一张截图的内容几乎完全包含在同一块板的另一张截图里，就删掉它。
   6. 输出原图（去人）、增强版、白底打印版、PPT 幻灯片，以及 index.html 预览。
 """
-import argparse, copy, functools, json, os, pickle, shutil, subprocess, sys, time, html
+import argparse, copy, functools, itertools, json, os, pickle, shutil, subprocess, sys, time, html
+import queue, threading
 from collections import deque
 import numpy as np
 import cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from result_io import publish, read_image, write_image
 import slide_capture
+import video_results as results
+try:
+    import thermal                     # 过热保护：处理器太热时放慢或暂停（读不到温度时不起作用）
+except Exception:
+    thermal = None
 
 # ============================================================================ 工具函数
+
+DENSE = 4          # 拖拉黑板时的取帧间隔是平时的几分之一
+MARGIN = 0.05      # 导出的板书图片四周比板面多留的比例。只影响存下来的图，不影响分析
+FAST = False       # 快速模式（--fast）：每 3 秒分析一帧（平时 2 秒），并省掉几处费时的精细步骤；结果可能与标准模式略有出入
 
 def nfr(seconds, fps, minimum=1):
     """把"秒"换算成"帧数"（分析帧率可调，所有时间相关的阈值都按秒定义）。"""
@@ -63,12 +74,32 @@ def probe(path):
     n, d = s["r_frame_rate"].split("/")
     return dict(w=w, h=h, fps=float(n) / max(1.0, float(d)), dur=float(j["format"].get("duration", 0) or 0))
 
-USE_HWACCEL = sys.platform == "darwin"     # Mac 上用 VideoToolbox 硬件解码
+# 默认用软件解码。--hwaccel 改用 Mac 的硬件解码（VideoToolbox），做法见 _read_frames_hw。
+# 硬件解码按时间分段。颜色转换使用单线程以避免多次运行时的像素差异。
+USE_HWACCEL = False
+HW_STREAMS = 4          # 硬件解码同时解几段（实测 1→2→3→4 路：31、14、10、9 秒，再多不再变快）
+HW_SEG = 8.0            # 每段多少秒（还要按关键帧间隔放长）。提前解好的段放在内存里：全高清每段约 100 MB，最多 3 段
+_SWV = getattr(np.lib.stride_tricks, "sliding_window_view", None)    # numpy 1.20 起才有；没有时 Track.register 逐个错位算
+VSYNC = None        # 只取关键帧时让 ffmpeg 不补帧的参数：新版叫 -fps_mode，旧版叫 -vsync（新版已删掉）；用到时再试出来
 
 def read_frames(path, info, fps=None, width=None, keyframes=False, start=0.0, end=None):
-    """用 ffmpeg 解码，逐帧产出 (t, BGR 图像)。Mac 上先试硬件解码，一帧都解不出来就自动退回软件解码。"""
-    global USE_HWACCEL
+    """用 ffmpeg 解码，逐帧产出 (t, BGR 图像)。开了硬件解码时先试它，一帧都解不出来就自动退回软件解码。"""
+    global USE_HWACCEL, VSYNC
     got = False
+    if keyframes and VSYNC is None:
+        # 原来固定写 -vsync vfr：新版 ffmpeg 不认这个参数，直接报错退出、一帧都不出，
+        # 开头的快速扫描于是每次都退回“把整段录像解一遍”的慢办法（两小时的课要多花一两分钟）。
+        for opt in ("-fps_mode", "-vsync"):
+            VSYNC = opt
+            for item in _read_frames(path, info, fps, width, keyframes, start, end, hw=False):
+                got = True
+                yield item
+            if got: return
+        VSYNC = "-fps_mode"
+        return
+    if USE_HWACCEL and fps and not keyframes and not (width and width < info["w"]):
+        yield from _read_frames_hw(path, info, fps, start, end)
+        return
     if USE_HWACCEL:
         for item in _read_frames(path, info, fps, width, keyframes, start, end, hw=True):
             got = True
@@ -76,6 +107,114 @@ def read_frames(path, info, fps=None, width=None, keyframes=False, start=0.0, en
         if got: return
         USE_HWACCEL = False
     yield from _read_frames(path, info, fps, width, keyframes, start, end, hw=False)
+
+def _ff_chunk(path, cs, fps, n, t, hw):
+    """一段的 ffmpeg 命令：从 cs 起取帧，n 帧为止（n 为 None 时按时长 t，t 也为 None 就到结尾）。
+    hw=False 时和 _read_frames 的软件解码得到同样的画面，段落出错时用它补。"""
+    a = ["ffmpeg", "-v", "error", "-nostdin"]
+    if hw: a += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+    a += ["-ss", f"{cs:.3f}", "-i", path]
+    if n is not None: a += ["-frames:v", str(n)]
+    elif t is not None: a += ["-t", f"{t:.3f}"]
+    if hw: a += ["-filter_threads", "1", "-vf", f"fps={fps},hwdownload,format=nv12,format=bgr24"]
+    else: a += ["-vf", f"fps={fps}"]
+    return a + ["-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+
+def hw_plan(start, end, dur, fps, per):
+    """分段：[(这一段第一帧的序号, 起点, 帧数, 时长)]。中间的段按帧数截（per 帧）；最后一段和软件解码一样
+    按结束时间截（没给结束时间就解到结尾），这样最后几帧的取舍和软件解码完全一致。录像长度不明时只有一段。"""
+    limit = end if end else (dur or 0)
+    plan, i = [], 0
+    while True:
+        cs = start + i / fps
+        if start + (i + per) / fps >= limit:
+            plan.append((i, cs, None, (end - cs) if end else None)); return plan
+        plan.append((i, cs, per, None)); i += per
+
+def _read_frames_hw(path, info, fps, start, end):
+    """硬件解码：把录像切成若干段，同时解 HW_STREAMS 段，按次序交出帧。时间、画面都和软件解码那条路一样
+    （t = start + 第几帧 / fps；每段从 start + 第 i 帧 / fps 起，所以段与段之间不多不少）。
+    - 正在用的那段边解边交；后面几段解好的帧先放在内存里。这边停下来（过热保护在歇）时，后面的段解完就不再开新段。
+    - 某段硬件没解完（出错、不支持这种视频），这一段用软件解码重解，跳过已经交出的帧接着交；
+      第一段一帧都没解出来就认为硬件不能用，余下的全部改走软件解码。"""
+    global USE_HWACCEL
+    w, h = info["w"], info["h"]; size = w * h * 3
+    seg = HW_SEG
+    gop = keyframe_interval(path, start)                  # 每段从关键帧开始解：关键帧稀的录像段要长一些，免得白解太多
+    if gop: seg = min(120.0, max(seg, 4 * gop))
+    per = max(1, int(round(seg * fps)))
+    plan = hw_plan(start, end, info["dur"], fps, per)
+
+    class Seg:
+        def __init__(self, k):
+            self.k = k; self.q = queue.Queue(); self.p = None
+            i0, cs, n, t = plan[k]
+            self.p = subprocess.Popen(_ff_chunk(path, cs, fps, n, t, True), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      bufsize=size)
+            self.th = threading.Thread(target=self.pump, daemon=True); self.th.start()
+
+        def pump(self):
+            try:
+                while True:
+                    buf = self.p.stdout.read(size)
+                    if len(buf) < size: break
+                    self.q.put(buf)
+            except Exception:
+                pass
+            finally:
+                try: self.p.wait()
+                except Exception: pass
+                self.q.put(None)
+
+        def close(self):
+            try: self.p.kill()
+            except Exception: pass
+            try: self.p.stdout.close()
+            except Exception: pass
+            self.th.join(timeout=2)
+
+    running = {}
+    nxt = 0
+
+    def fill(k):
+        nonlocal nxt
+        while nxt < len(plan) and nxt < k + HW_STREAMS:
+            running[nxt] = Seg(nxt); nxt += 1
+
+    try:
+        for k, (i0, cs, n, t) in enumerate(plan):
+            fill(k)
+            s = running.pop(k)
+            got = 0
+            while True:
+                buf = s.q.get()
+                if buf is None: break
+                yield start + (i0 + got) / fps, np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+                got += 1
+            s.close()
+            ok = s.p.returncode == 0 and (n is None or got >= n)
+            if ok: continue
+            # 硬件没解完：这一段用软件重解，跳过已经交出的帧
+            if k == 0 and got == 0:
+                for r in running.values(): r.close()
+                running.clear(); nxt = len(plan)
+                USE_HWACCEL = False
+                print("    硬件解码不可用，改用软件解码", flush=True)
+                yield from _read_frames(path, info, fps, None, False, start, end, hw=False)
+                return
+            p = subprocess.Popen(_ff_chunk(path, cs, fps, n, t, False), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=size)
+            try:
+                j = 0
+                while True:
+                    buf = p.stdout.read(size)
+                    if len(buf) < size: break
+                    if j >= got:
+                        yield start + (i0 + j) / fps, np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+                    j += 1
+            finally:
+                p.kill(); p.stdout.close(); p.wait()
+    finally:
+        for r in running.values(): r.close()
 
 def _read_frames(path, info, fps, width, keyframes, start, end, hw):
     args = ["ffmpeg", "-v", "error", "-nostdin"]
@@ -91,19 +230,184 @@ def _read_frames(path, info, fps, width, keyframes, start, end, hw):
         oh = int(round(info["h"] * width / info["w"] / 2)) * 2; ow = width
         vf.append(f"scale={ow}:{oh}:flags=area")
     if vf: args += ["-vf", ",".join(vf)]
-    if keyframes: args += ["-vsync", "vfr"]
+    if keyframes: args += [VSYNC or "-fps_mode", "vfr"]
     args += ["-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=ow * oh * 3 * 4)
     n = ow * oh * 3; i = 0
+    # 预读：另开一个线程不停地从 ffmpeg 读，提前备好最多 3 帧。
+    # 管道只有几十 KB，ffmpeg 写一帧（全高清 6 MB）要等这边读走才写得完，写不完就不往下解——
+    # 结果“解码”和“分析”是交替进行的：这边分析一帧时 ffmpeg 在空等，这边来读时才开始解下一帧。
+    # 有了预读，分析当前帧的同时 ffmpeg 在解后面的帧。画面内容和顺序完全不变。
+    # 这边停下来（过热保护在歇）时，队列满了线程就不读，ffmpeg 也跟着停。
+    q = queue.Queue(maxsize=3); stop = threading.Event()
+    errors = []
+
+    def pump():
+        try:
+            while not stop.is_set():
+                buf = p.stdout.read(n)
+                if not buf: break
+                if len(buf) != n: raise OSError("视频帧数据不完整")
+                while not stop.is_set():
+                    try: q.put(buf, timeout=0.2); break
+                    except queue.Full: pass
+        except Exception as e:
+            errors.append(e)
+        finally:
+            while not stop.is_set():
+                try: q.put(None, timeout=0.2); break
+                except queue.Full: pass
+
+    th = threading.Thread(target=pump, daemon=True); th.start()
     try:
         while True:
-            buf = p.stdout.read(n)
-            if len(buf) < n: break
+            buf = q.get()
+            if buf is None: break
             t = start + (i / fps if fps else 0.0)
             yield t, np.frombuffer(buf, np.uint8).reshape(oh, ow, 3)
             i += 1
+        if errors: raise errors[0]
+        # 探测不支持的参数时允许换用旧版 FFmpeg；已经开始读帧后，异常退出必须报告。
+        if p.wait() and (i or not (hw or keyframes)):
+            raise RuntimeError("FFmpeg 解码中断，请检查视频文件。")
     finally:
-        p.stdout.close(); p.kill(); p.wait()
+        stop.set()
+        if p.poll() is None: p.kill()
+        try: p.stdout.close()
+        except Exception: pass
+        p.wait(); th.join(timeout=2)
+
+# ------------------------------------------------------------------ 快速模式：只解关键帧
+# 课程录像每 2.92 秒有一个关键帧（9 节测试录像都是），和快速模式“每 3 秒分析一帧”几乎一样。原来 ffmpeg 要把每秒 25 帧全部解出来，
+# 再丢掉用不着的；快速模式的用时有一大半花在等解码上（10 分钟的片段：解全部帧约 20 秒，只解关键帧约 4 秒）。
+# 现在快速模式平时只解关键帧；两个关键帧之间有事（板在推拉、电脑画面翻页、镜头切换）时，回到前一个关键帧，
+# 把这一段按每 0.5 秒一帧解出来补上——和原来的加密帧一样。关键帧间隔不合适（太长或太短）、读不到时，照旧按原来的办法解码。
+KEY_MIN, KEY_MAX = 1.5, 4.5      # 关键帧间隔在这个范围里才用“只解关键帧”
+
+def keyframe_times(path, start=0.0, end=None):
+    """关键帧的时间（只读包的信息，不解码；两小时的课一两秒）。读不到时返回 []。"""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
+                            "-of", "csv=p=0", path], capture_output=True, text=True, timeout=300)
+    except Exception:
+        return []
+    ts = []
+    for line in r.stdout.splitlines():
+        a = line.strip().split(",")
+        if len(a) >= 2 and "K" in a[1]:
+            try: ts.append(float(a[0]))
+            except ValueError: pass
+    ts.sort()
+    return [t for t in ts if t >= start - 1e-3 and (end is None or t < end)]
+
+def _keyframe_stream(path, info, start, end):
+    """按顺序产出 (t, 图像)：只解关键帧。时间取自 ffmpeg 的 showinfo（每帧一行），不靠数数，不会错位。"""
+    global VSYNC
+    import re
+    for opt in ([VSYNC] if VSYNC else ["-fps_mode", "-vsync"]):
+        args = ["ffmpeg", "-nostdin", "-hide_banner", "-skip_frame", "nokey"]
+        if start: args += ["-ss", f"{start:.3f}"]
+        args += ["-i", path, "-vf", "showinfo", opt, "passthrough", "-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+        ow, oh = info["w"], info["h"]; n = ow * oh * 3
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, bufsize=n * 2)
+        tq = queue.Queue(); fq = queue.Queue(maxsize=3); stop = threading.Event()
+
+        errors = []
+
+        def errs():
+            for line in iter(p.stderr.readline, b""):
+                m = re.search(rb"Parsed_showinfo.*?\bpts_time:\s*(-?[0-9.]+)", line)
+                if m: tq.put(float(m.group(1)))
+            tq.put(None)
+
+        def pump():
+            try:
+                while not stop.is_set():
+                    buf = p.stdout.read(n)
+                    if not buf: break
+                    if len(buf) != n: raise OSError("视频帧数据不完整")
+                    while not stop.is_set():
+                        try: fq.put(buf, timeout=0.2); break
+                        except queue.Full: pass
+            except Exception as e:
+                errors.append(e)
+            finally:
+                while not stop.is_set():
+                    try: fq.put(None, timeout=0.2); break
+                    except queue.Full: pass
+
+        te = threading.Thread(target=errs, daemon=True); tp = threading.Thread(target=pump, daemon=True)
+        te.start(); tp.start(); got = 0
+        try:
+            while True:
+                buf = fq.get()
+                if buf is None:
+                    if errors: raise errors[0]
+                    if p.wait() and (got or VSYNC or opt == "-vsync"):
+                        raise RuntimeError("FFmpeg 关键帧解码中断，请检查视频文件。")
+                    break
+                try: pt = tq.get(timeout=30)
+                except queue.Empty: pt = None
+                if pt is None: raise RuntimeError("未能读取关键帧时间戳。")
+                t = (start or 0.0) + pt
+                if end is not None and t >= end: break
+                got += 1
+                yield t, np.frombuffer(buf, np.uint8).reshape(oh, ow, 3)
+        finally:
+            stop.set()
+            if p.poll() is None: p.kill()
+            for f in (p.stdout, p.stderr):
+                try: f.close()
+                except Exception: pass
+            p.wait(); tp.join(timeout=2); te.join(timeout=2)
+        if got:
+            VSYNC = opt; return
+
+def keyframe_frames(path, info, start, end, look, fps=2.0):
+    """快速模式的取帧：平时只产出关键帧；每拿到一个新的关键帧，先问 look(t0, 图0, t1, 图1) 这两个关键帧之间要不要加密，
+    要就回到上一个关键帧，把这一段按每 0.5 秒一帧解出来先产出（不含两头），再产出新的关键帧。
+    产出 (t, 图像, 是否关键帧)。"""
+    # 连着几段都要补时（翻页、推拉常常持续好几秒），沿用同一个 ffmpeg 接着往下解，不每段重新开一个（开一个要几十毫秒，还要重新定位）
+    prev = None; dense = None; nxt = None
+    try:
+        for t, frame in _keyframe_stream(path, info, start, end):
+            if prev is not None and look(prev[0], prev[1], t, frame):
+                if dense is None or nxt is None or nxt[0] > prev[0] + 0.75:
+                    if dense is not None: dense.close()
+                    dense = _read_frames(path, info, fps, None, False, prev[0], end, hw=False); nxt = None
+                while True:
+                    if nxt is None: nxt = next(dense, None)
+                    if nxt is None or nxt[0] >= t - 0.25: break
+                    if nxt[0] > prev[0] + 0.25: yield nxt[0], nxt[1], False
+                    nxt = None
+            elif dense is not None:
+                dense.close(); dense = None; nxt = None
+            yield t, frame, True
+            prev = (t, frame)
+    finally:
+        if dense is not None: dense.close()
+
+def sample_frames(path, info, times, width):
+    """在给定的若干时间点各取一帧小图（跳到该时间点之前最近的关键帧，只解那一帧）。返回按时间排好的图像列表。
+    开头的快速扫描只要一百多张样本。原来的做法是把这段录像的关键帧全解出来再挑：有的录像每半秒一个关键帧，
+    两小时就是一万四千个，要解一百秒；这样取，用时只和样本数有关（150 张约两三秒）。"""
+    ow = width if width and width < info["w"] else info["w"]
+    oh = int(round(info["h"] * ow / info["w"] / 2)) * 2
+    n = ow * oh * 3
+
+    def one(t):
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-noaccurate_seek", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+                                "-vf", f"scale={ow}:{oh}:flags=area", "-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+            if len(r.stdout) >= n: return np.frombuffer(r.stdout[:n], np.uint8).reshape(oh, ow, 3).copy()
+        except Exception:
+            pass
+        return None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:              # 每个只解一帧，几秒钟就结束
+        return [f for f in pool.map(one, times) if f is not None]
 
 def keyframe_interval(path, start=0.0):
     """视频的关键帧间隔（秒）。只看开头 60 秒。"""
@@ -221,11 +525,19 @@ def fit_bg(lab_img, size=160, init_mask=None):
 
 DET_W = 960   # 检测用的缩小宽度
 
-def find_rects(lab, bc, min_w=0.15, min_h=0.08):
+def detection_frame(frame):
+    """板书和幻灯片需要同一尺寸时，共用一次缩放。其他分辨率保留各自的取整方式。"""
+    h, w = frame.shape[:2]
+    size = (DET_W, int(round(h * DET_W / w)))
+    if FAST and size == (w // 2, h // 2):
+        return slide_capture.half(frame)
+    return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+def find_rects(lab, bc, min_w=0.15, min_h=0.08, m=None):
     """在缩小图里找"黑板色"的大矩形（每块板一个）。被老师挡成两半的同一块板会被合并。
     min_w / min_h：板最小的宽 / 高（占画面的比例）；手动框了比较小的板时会调小。"""
     H, W = lab.shape[:2]
-    m = bc.mask(lab).astype(np.uint8)
+    m = (bc.mask(lab) if m is None else m).astype(np.uint8)       # m：调用方已经算好的“黑板色”掩膜（同一张图），省一次
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, ell(3))
     m = cv2.erode(m, ell(5))                               # 切断相邻板块之间的细边框
     cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -294,7 +606,7 @@ def manual_columns(settings, frames, labs, info):
             if not b["movable"]: y = int(round(g[2]))
         out.append(dict(x0=int(max(0, x0)), x1=int(min(info["w"], x1)), heights=[float(h)],
                         fixed_y=None if b["movable"] else int(y),
-                        max_tracks=int(b["count"] + 1) if b["movable"] else 1, seen=len(hit) / len(frames),
+                        max_tracks=int(b["count"]) if b["movable"] else 1, seen=len(hit) / len(frames),
                         manual=True, h_tol=0.04 if refined else 0.12, _name=b["name"], _y=y))
     # 命名：按左右顺序；同一左右位置上下有几块固定板时再加"上/下"
     out.sort(key=lambda c: (c["x0"], c["_y"]))
@@ -317,29 +629,37 @@ def manual_columns(settings, frames, labs, info):
             used.add(nm); c["name"] = nm; c.pop("_y")
     out = [c for g in groups for c in g]
     for c in out:
-        kind = "固定" if c["fixed_y"] is not None else f"可推拉，{c['max_tracks'] - 1} 块"
+        kind = "固定" if c["fixed_y"] is not None else f"可推拉，{c['max_tracks']} 块"
         print(f"    {c['name']}（手动，{kind}）: x={c['x0']}–{c['x1']}，板高 {int(c['heights'][0])}")
     return out, bc
 
 def pass1(path, info, args, settings=None):
-    print("[1/3] 快速扫描视频，寻找黑板 ...", flush=True)
+    slides_only = getattr(args, "no_board", False)
+    print("[1/3] 读取幻灯片预览 ..." if slides_only else "[1/3] 快速扫描视频，寻找黑板 ...", flush=True)
     s = info["w"] / DET_W
     frames = []
     start, end = args.start, args.end
     span = (end or info["dur"]) - start
     # 只解码关键帧来取样（不用把整个视频解码一遍）；关键帧太稀疏时才退回按时间间隔取样
-    gop = keyframe_interval(path, start)
-    if gop is not None and gop <= 15:
-        stride = max(1, int(round(span / gop / 150)))
-        for i, (t, f) in enumerate(read_frames(path, info, width=DET_W, keyframes=True, start=start, end=end)):
-            if i % stride == 0: frames.append(f.copy())
+    # 直接跳到各个时间点取帧，不再先探测关键帧间隔（那一步要一秒，而这种取法不管关键帧多密多稀都一样快）
+    if span > 0:
+        k = int(max(20, min(60 if FAST else 150, span / 2.0)))                 # 样本数：最多 150 张（快速模式 60 张），录像很短时少取
+        times = [start + span * (i + 0.5) / k for i in range(k)]
+        if slides_only:
+            # 只取原本用作预览的中间样本。该时间点解码失败时仍按原方法取样。
+            preview = sample_frames(path, info, [times[k // 2]], DET_W)
+            if preview: return [], None, preview
+        frames = sample_frames(path, info, times, DET_W)
     if len(frames) < 20:
         frames = []
+        heat = thermal.Guard() if thermal is not None else None      # 过热保护：开头的快速扫描也受它管
         for t, f in read_frames(path, info, width=DET_W, fps=max(0.02, min(1.0, 150.0 / max(span, 1))), start=start, end=end):
+            if heat is not None: heat.check()
             frames.append(f.copy())
             if len(frames) >= 150: break
     frames = frames[:200]
     if not frames: sys.exit("视频解码失败。")
+    if slides_only: return [], None, frames
     labs = [lab_f(f) for f in frames]
     bc = BoardColor.estimate(labs)
     if args.roi:
@@ -394,7 +714,7 @@ def pass1(path, info, args, settings=None):
             x0, x1 = float(X0), float(X1)
         cnt = np.bincount(c["f"]).max()
         out.append(dict(x0=int(max(0, x0 * s)), x1=int(min(info["w"], x1 * s)), heights=heights, fixed_y=None,
-                        max_tracks=int(min(6, cnt + 1)), seen=len(set(c["f"])) / nfr))
+                        max_tracks=int(min(6, cnt)), seen=len(set(c["f"])) / nfr))
     if not out:
         print("    没有找到黑板：只截幻灯片 / 投影画面。如果其实有黑板，可以运行「选择区域」手动框出来。")
         return [], bc, frames
@@ -403,7 +723,7 @@ def pass1(path, info, args, settings=None):
     for i, c in enumerate(out):
         c["name"] = names[i]
         print(f"    {c['name']}: x={c['x0']}–{c['x1']}，板高 {', '.join(str(int(h)) for h in c['heights'])}，"
-              f"同时最多 {c['max_tracks'] - 1} 块，出现在 {c['seen']:.0%} 的画面中")
+              f"识别出 {c['max_tracks']} 块，出现在 {c['seen']:.0%} 的画面中")
     return out, bc, frames
 
 # ============================================================================ 板块：定位 + 虚拟黑板 + 擦除检测
@@ -433,7 +753,7 @@ class Canvas:
 
 class Segmenter:
     """擦除检测状态机：维护本段内容最满的状态 best。
-    已有字迹消失超过 erase_frac（默认 30%）并持续 1.5 秒 → 判定擦黑板，输出 best。
+    已有字迹消失超过 erase_frac（默认 20%）并持续 1.5 秒 → 判定擦黑板，输出 best。
     消失得比这少（擦掉一部分改写）一律当作正常修改，没有时间限制。"""
     def __init__(self, area, args, sink):
         self.lam = args.erase_frac
@@ -544,6 +864,8 @@ class Segmenter:
             self._out(self.hist[-1], reason)
         self.reset()
 
+_PROF = dict(frame=None, rows={})      # Track.profile 的缓存：当前这一帧里各列的行剖面（留着这一帧的引用，所以不会认错帧）
+
 class Track:
     """一块板（在它自己的坐标系里）：虚拟黑板 + 擦除检测。"""
     def __init__(self, tid, col, Hp, y, info, bc, args, sink):
@@ -562,7 +884,7 @@ class Track:
         self.band = max(4, int(round(0.01 * Wp)))
         self.motion = deque(maxlen=nfr(4, args.fps, 2)); self.prev_gray = None; self.prev_occ = None
         self.warm = nfr(4, args.fps, 4)                # 虚拟黑板至少更新这么多次后才开始判断擦除
-        self.bg_every = nfr(1.5, args.fps, 1)          # 板面底色多久重新拟合一次
+        self.bg_every = nfr(6 if FAST else 1.5, args.fps, 1)     # 板面底色多久重新拟合一次（光照变得慢；快速模式下隔得久一些）
         self.edge_every = nfr(10, args.fps, 5)
         self.scan_every = nfr(2, args.fps, 1)
         self.bg = None; self.bg_age = 99
@@ -591,6 +913,15 @@ class Track:
             out[a - y0:b - y0, c - x0:d - x0] = frame[a:b, c:d]; valid[a - y0:b - y0, c - x0:d - x0] = True
         return out, valid
 
+    def crop_wide(self, frame, img, valid):
+        """板面四周各多留 MARGIN 的画面（到画面边缘为止）。返回 (图, (板面在图里的上沿, 左沿))；板面有一部分在画面外时就用板面本身。"""
+        if valid is not None or MARGIN <= 0: return img, (0, 0)
+        y0 = self.y + self.my; x0 = self.x0 + self.dx
+        py, px = int(round(MARGIN * self.Hp)), int(round(MARGIN * self.W))
+        a, b = max(0, y0 - py), min(frame.shape[0], y0 + self.Hp + py)
+        c, d = max(0, x0 - px), min(frame.shape[1], x0 + self.W + px)
+        return np.ascontiguousarray(frame[a:b, c:d]), (y0 - a, x0 - c)
+
     # ---------------------------------------------------------------- 上下位置配准
     M, S = 16, 12
 
@@ -599,7 +930,13 @@ class Track:
         out = np.zeros(r1 - r0, np.float32)
         q0, q1 = max(0, r0), min(self.FH, r1)
         if q1 > q0:
-            out[q0 - r0:q1 - r0] = self.bc.mask(lab_f(frame[q0:q1, a:b:6])).mean(axis=1)
+            # 同一帧里对板框要试好几个位置（每块板、每个候选位置各一次），每次都要这一列各行的“黑板色比例”。
+            # 整列只算一次，之后取其中一段。逐行算的结果和分段算的完全一样。
+            if _PROF["frame"] is not frame: _PROF["frame"] = frame; _PROF["rows"] = {}
+            rows = _PROF["rows"].get((a, b, id(self.bc)))
+            if rows is None:
+                rows = _PROF["rows"][(a, b, id(self.bc))] = self.bc.mask(lab_f(frame[:, a:b:6])).mean(axis=1)
+            out[q0 - r0:q1 - r0] = rows[q0:q1]
         return out
 
     def set_ref(self, frame, y):
@@ -634,6 +971,15 @@ class Track:
         dp = np.diff(p); vd = valid[1:] & valid[:-1]
         dr_full = np.diff(self.ref)
         best, k = -1.0, 0
+        if _SWV is not None and len(dp) >= 2 * S + L - 1 and vd[:2 * S + L - 1].all():
+            # 没有被挡住的行（绝大多数情况）：所有错位一次算完，结果和下面逐个错位算的一样，只是快得多
+            W = _SWV(dp[:2 * S + L - 1], L - 1)
+            seg = W - W.mean(axis=1, keepdims=True); dr = dr_full - dr_full.mean()
+            c = (seg @ dr) / (np.linalg.norm(seg, axis=1) * np.linalg.norm(dr) + 1e-6)
+            k = int(np.argmax(c)); best = float(c[k])
+            if not best > -1.0: best, k = -1.0, 0
+            self.reg_score = best
+            return None if best < 0.5 else y0 - S + k
         for j in range(2 * S + 1):
             v = vd[j:j + L - 1]
             if v.sum() < 0.25 * L: continue
@@ -739,8 +1085,8 @@ class Track:
     def strength(self, img):
         V = vmax(img)
         op = cv2.morphologyEx(V, cv2.MORPH_OPEN, ell(self.k_top))
-        th = V.astype(np.float32) - op.astype(np.float32)
-        ratio = th / np.maximum(op.astype(np.float32), 20.0)
+        th = cv2.subtract(V, op).astype(np.float32)               # 开运算不会比原图亮，差值不会是负数：和先转成小数再减完全一样
+        ratio = th / np.maximum(op, 20).astype(np.float32)
         ink = (th >= self.abs_thr) & (ratio >= self.ratio_thr)
         # 粉笔字是细笔画（1080p 下一般 3–6 像素宽）。实心的亮块（手、粉笔头、磁贴、反光点）不算字。
         dist = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 3)
@@ -804,7 +1150,17 @@ class Track:
                 cr = self.cover_rows(y, self.cover)
                 if cr.mean() > 0.75: return y_anchor, self.dx, False
                 a[cr] = 0; ref = self.lastS.copy(); ref[cr] = 0
-            (sx, sy), resp = cv2.phaseCorrelate(ref, a, self.win)
+            if FAST:
+                # 快速模式：相位相关在缩小一半的图上做（这一步是维护板面里最费时的，缩小后快约四倍）。
+                # 它本身能给出不到一个像素的偏移，缩小一半后换算回来仍有一个像素左右的精度。
+                hw, hh = self.W // 2, self.Hp // 2
+                if getattr(self, "win2", None) is None or self.win2.shape != (hh, hw):
+                    self.win2 = cv2.createHanningWindow((hw, hh), cv2.CV_32F)
+                (sx, sy), resp = cv2.phaseCorrelate(cv2.resize(ref, (hw, hh), interpolation=cv2.INTER_AREA),
+                                                    cv2.resize(a, (hw, hh), interpolation=cv2.INTER_AREA), self.win2)
+                sx *= self.W / hw; sy *= self.Hp / hh
+            else:
+                (sx, sy), resp = cv2.phaseCorrelate(ref, a, self.win)
             self.reg_dbg = (round(sx, 1), round(sy, 1), round(resp, 2))
             if resp < 0.12 or abs(sy) > 24 or abs(sx) > 24: return y_anchor, self.dx, False
             ey, ex = int(round(sy)), int(round(sx))
@@ -814,28 +1170,33 @@ class Track:
         if abs(y - y_anchor) > 4 or abs(dx) > 16: return y_anchor, self.dx, False
         return y, dx, True
 
-    def observe(self, t, frame, y, extra_occ=None, cover=None):
+    def observe(self, t, frame, y, extra_occ=None, cover=None, hold=False):
         """y = 这一帧检测到的板上沿。位置变了就等它停稳（连续 2 帧不变）再更新。
-        cover = 被前面的板挡住的帧行区间（交错推拉黑板时，后面那块只露出一部分）。"""
+        cover = 被前面的板挡住的帧行区间（交错推拉黑板时，后面那块只露出一部分）。
+        hold = 只跟位置，不更新板面：推拉过程中、以及为了盯推拉而加密的那些帧。"""
         self.last_seen = t
         self.cover = cover
         raw = int(y)
         # 用板上的字校准位置（相位相关）比较费时：只在刚动过、边框定位的结果变了、被挡情况变了，
         # 或者距上次校准超过 10 秒时才做；否则沿用上次校准的位置。
         cov_sig = tuple(cover) if cover else None
-        if (self.stable < 3 or raw != self.last_raw or cov_sig != self.last_cov
+        # 快速模式：板框定位的结果在几个像素内来回跳（定位本身的抖动）不算“变了”，免得几乎每帧都重新校准
+        moved_raw = (self.last_raw is None or abs(raw - self.last_raw) > 6) if FAST else (raw != self.last_raw)
+        if (self.stable < 3 or moved_raw or cov_sig != self.last_cov
                 or t - self.last_refine >= 10):
             y, dx, sure = self.refine_by_content(frame, raw)
-            self.last_refine = t
+            self.last_refine = t; self.last_raw = raw
         else:
             y, dx, sure = self.y, self.dx, True
-        self.last_raw = raw; self.last_cov = cov_sig
+        if not FAST: self.last_raw = raw                 # 快速模式下和“上次校准时”的位置比，免得一点点挪远了却一直不校准
+        self.last_cov = cov_sig
         tol = 4 if cover else 2                          # 被挡住一部分时边缘少，位置抖动稍大
         if ((y != self.y or dx != self.dx) if sure else (abs(y - self.y) > tol)):
             self.y = int(y); self.dx = dx; self.stable = 0; self.prev_gray = None; self.motion.clear(); self.prev_occ = None
             return
         self.stable += 1
         if self.stable < 2: return
+        if hold: return
         img, valid = self.crop(frame)
         if self.canvas is None:
             self.canvas = Canvas(img.shape)
@@ -877,9 +1238,13 @@ class Track:
         if len(self.bank) == self.bank.maxlen:
             old = self.bank[0]
             if not self.bank_old or old["t"] - self.bank_old[-1]["t"] >= 10: self.bank_old.append(old)
-        self.bank.append(dict(t=t, jpg=cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(),
-                              occ=_pack(occ), shape=occ.shape))
+        # 存的是比板面四周各宽出 MARGIN 的画面（off = 板面在其中的位置）：导出图片时连同板框外面一圈一起给出，分析时只取中间的板面。
+        wide, off = self.crop_wide(frame, img, valid)
+        self.bank.append(dict(t=t, jpg=cv2.imencode(".jpg", wide, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(),
+                              occ=_pack(occ), shape=occ.shape, off=off))
         lost, theta = self.seg.step(t, S, ink, self.canvas.img, known)
+        shadow = getattr(self.args, "shadow_obj", None)       # 影子模式（--shadow）：只旁听这一帧的字迹，不改动任何数据
+        if shadow is not None: shadow.observe(self, t, ink, known)
         self.quick = None
         if self.args.debug:
             top = img.copy(); top[occ] = (top[occ] * 0.5 + np.array([0, 0, 160])).astype(np.uint8)
@@ -910,8 +1275,11 @@ class Track:
     def _visible(self, rec, h):
         """rec 的字在帧 h 里实际露出了哪些：该处的笔画强度至少有虚拟黑板上的一半（和判断"擦掉"用同一个标准）。
         直接看画面，所以幕布放下来、老师正在擦、被别的板挡住……都能发现。"""
-        img = cv2.imdecode(np.frombuffer(h["jpg"], np.uint8), cv2.IMREAD_COLOR)
+        wide = cv2.imdecode(np.frombuffer(h["jpg"], np.uint8), cv2.IMREAD_COLOR)
+        oy, ox = h.get("off", (0, 0)); H, W = h["shape"]
+        img = wide[oy:oy + H, ox:ox + W]                           # 中间的板面
         vis = rec["ink"] & (self.raw_strength(img) >= 0.5 * rec["S"])
+        self.last_wide = wide                                      # 这一帧连同四周一圈的画面，导出图片时用
         return img, vis
 
     def real_frame(self, rec, t_from):
@@ -923,12 +1291,16 @@ class Track:
         res = []
         for h in self._frames(target.shape, t_from):
             img, vis = self._visible(rec, h)
-            res.append((int(vis.sum()) / nt, h["t"], h, float(_unpack(h["occ"], h["shape"]).mean())))
+            res.append((int(vis.sum()) / nt, h["t"], h))
         if not res: return None
         top = max(z[0] for z in res)
-        sc, t_h, h, _ = min((z for z in res if z[0] >= top - 0.02), key=lambda z: (round(z[3], 2), -z[1]))
+        # 只有露出比例相近的候选才需要解开遮挡掩膜，仍优先选遮挡少、时间晚的帧。
+        def rank(z):
+            _, t, h = z
+            return round(float(_unpack(h["occ"], h["shape"]).mean()), 2), -t
+        sc, t_h, h = min((z for z in res if z[0] >= top - 0.02), key=rank)
         img, vis = self._visible(rec, h)
-        return img, sc, t_h, target & ~vis
+        return self.last_wide, sc, t_h, target & ~vis
 
     def second_frame(self, rec, t_from, missing, t_first):
         """第一帧里有一部分字被挡住时，另找一帧真实画面，让被挡住的那些字在这一帧里露出得最多。
@@ -942,7 +1314,7 @@ class Track:
             if int(vis.sum()) < 0.6 * nt: continue               # 这一帧里大部分字都对不上：多半是别的板推到了这个位置
             got = int((missing & vis).sum())
             if best is None or got > best[0] or (got == best[0] and h["t"] > best[1]):
-                best = (got, h["t"], img)
+                best = (got, h["t"], self.last_wide)
         # 要能多看到不少字才值得多存一张（话筒之类一直挡着的东西，换一帧也没用）
         if best is None or best[0] < max(30, 0.4 * nm, 0.03 * nt): return None
         return best[2], best[1], (nt - nm + best[0]) / nt
@@ -968,6 +1340,109 @@ class Column:
         self.c = c; self.info = info; self.bc = bc; self.args = args; self.sink = sink
         self.tracks = []; self.next_id = 1; self.pending_new = []; self.sums = deque(maxlen=400)
         self.s = info["w"] / DET_W
+        # 推拉：认板以位置为主。板在动的那几秒里每一帧都看（平时隔一帧），按“上一帧的位置 + 移动速度”把板接着认下去
+        self.drag_until = -1e9        # 这个时间之前都算“正在拖拉”
+        self.last_pos = {}            # 每块板上一次被认出的 (时间, 位置)
+        self.vel = {}                 # 每块板的移动速度（像素/秒）
+        self.depth = {}               # 前后关系的计票：正 = 在前面（推到一半时完整露出），负 = 在后面（被挡住过）。整节课不会变
+        self.check_until = -1e9       # 这个时间之前，两块板都完整露出时核对一次“是不是对调了”
+        self.hold_until = -1e9        # 这个时间之前不更新板面（板在动，或刚停下）
+
+    DEPTH_MAX = 12        # 前后关系的票数上限：证据再多也不超过它，万一中途认反了，后面的证据能把它扳回来
+
+    def vote(self, front, back, n=1):
+        """记一次“front 在 back 前面”的证据。"""
+        self.depth[front] = min(self.DEPTH_MAX, self.depth.get(front, 0) + n)
+        self.depth[back] = max(-self.DEPTH_MAX, self.depth.get(back, 0) - n)
+
+    def moved(self, cands):
+        """有完整露出的板不在任何一块已知板的位置上：板被推拉了。"""
+        # 检测框和按板框对出来的位置本身会差十来个像素，所以要差得更多才算动了
+        return bool(self.tracks) and any(all(abs(cy - tr.y) > 20 for tr in self.tracks) for cy, _ in cands)
+
+    def busy(self, t, cands):
+        """这一列是不是正在拖拉（含停下后的几秒）。加密的那些帧只在这时才处理这一列。"""
+        if self.moved(cands): self.drag_until = t + 5.0
+        return t < self.drag_until
+
+    def predict(self, tr, t):
+        """这块板现在大概在哪。刚见过：上次的位置按速度外推。有一会儿没看到（推拉时后板被前板挡住）：
+        两块联动的板上沿之和基本不变，用另一块板的位置反推。都不行：它上次停的位置。"""
+        recent = 1.25 / self.args.fps
+        p = self.last_pos.get(tr)
+        if p is not None and t - p[0] <= recent: return p[1] + self.vel.get(tr, 0.0) * (t - p[0])
+        if len(self.tracks) == 2 and self.sums:
+            o = self.tracks[0] if self.tracks[1] is tr else self.tracks[1]
+            q = self.last_pos.get(o)
+            if q is not None and t - q[0] <= recent:
+                return float(np.median([v for v, _ in self.sums])) - (q[1] + self.vel.get(o, 0.0) * (t - q[0]))
+        return tr.y
+
+    def assign(self, t, frame, rest, placed):
+        """按位置把完整露出的板（rest：[(上沿, 高)]）分给还没着落的板，结果写进 placed；返回 (仍没着落的板, 没分出去的检测框序号)。
+        每块板有一个“现在大概在哪”（见 predict），露出来的板分给离得最近的；这一列的板数是固定的，不会因为“不像”就另起一块新板。
+        位置上分不出时才看前后关系和板面内容。"""
+        T = [tr for tr in self.tracks if tr not in placed]
+        R = list(range(len(rest)))
+        if not (R and T): return T, R
+        k = min(len(T), len(R)); opts = []
+        # 这一列的板还没认全（开头另一块板被老师挡着，还没建编号）时：刚刚还看着的板不会在一帧之内跑出大半块板远，
+        # 远处那块完整的板是还没认出来的另一块，留给第 4 步新建，不让已有的编号在两块板之间来回跳。
+        short = len(self.tracks) < self.c["max_tracks"]
+        def near(tr, i):
+            p = self.last_pos.get(tr)
+            return not (short and p is not None and t - p[0] <= 1.25 / self.args.fps
+                        and abs(rest[i][0] - self.predict(tr, t)) > 0.6 * tr.Hfull)
+        # 一块正被一帧帧跟着、在移动的板，下一帧一定还在它行进的路线上。落在这条路线上的检测框就是它（代价记 0），
+        # 哪怕那里正好是另一块板的停靠位：另一块板一两秒前还在那儿被看到过，但此刻它被挡在后面了。
+        # 不这样的话，前板一路推到底、到达下面的停靠位时，会被当成“本来就在那儿的后板”。
+        def dist(tr, i):
+            y = rest[i][0]; p = self.last_pos.get(tr); v = self.vel.get(tr, 0.0)
+            if p is not None and abs(v) >= 30 and 0 < t - p[0] <= 1.1 and p[0] == getattr(self, "seen_t", None):   # 上一帧刚看到过它
+                lo, hi = sorted((p[1], p[1] + 1.6 * v * (t - p[0])))
+                if lo - 20 <= y <= hi + 20: return 0.0
+            return abs(y - self.predict(tr, t))
+        for trs in itertools.permutations(T, k):
+            for idx in itertools.combinations(R, k):
+                if all(self._hok(rest[i][1], tr) and near(tr, i) for tr, i in zip(trs, idx)):
+                    opts.append((sum(dist(tr, i) for tr, i in zip(trs, idx)), trs, idx))
+        if opts:
+            opts.sort(key=lambda z: z[0])
+            best = opts[0]
+            # “推到一半”：这一列两块板都不在原位，只看得到一块完整的板，而且它不在任何一个停靠位置上——
+            # 两块板此刻上下交叠，完整露出的一定是前面那块。前后关系整节课不变，所以认出前板就够了。
+            #（只对“两块板”的列这样推理：板更多、或者活动范围更大时，不在停靠位的完整的板不一定是最前面那块。）
+            half = (k == 1 and len(T) == 2 and len(self.tracks) == 2 and self.c["max_tracks"] == 2 and not placed
+                    and all(abs(rest[R[0]][0] - tr.y) > 0.15 * tr.Hfull for tr in T))
+            if half:
+                a, b = T; ry = rest[R[0]][0]
+                da, db = self.depth.get(a, 0), self.depth.get(b, 0)
+                sa, sb = self._sim(a, frame, ry), self._sim(b, frame, ry)
+                clear = abs(sa - sb) >= 0.15 and max(sa, sb) >= 0.6    # 这块完整的板的内容，明显只像其中一块
+                if abs(da - db) >= 4:                                  # 证据攒够了，知道谁在前：直接认
+                    front, other = (a, b) if da > db else (b, a)
+                    # 自我纠正：前后关系不会变。如果完整露出的这块板内容上明明是“后板”那个编号的（差得很明显），
+                    # 那只能是之前某个时候把两个编号认反了——按内容把它认回来，两个编号的票也跟着对换。
+                    if clear and (sb - sa if front is a else sa - sb) >= 0.3:
+                        front, other = other, front
+                        self.depth[a], self.depth[b] = db, da
+                    pick = [o for o in opts if o[1][0] is front]
+                    if pick: best = pick[0]
+                elif clear:                                            # 还不知道：这一次靠板面内容认，认得清楚就记两票
+                    front, other = (a, b) if sa > sb else (b, a)
+                    self.vote(front, other, 2)
+                    pick = [o for o in opts if o[1][0] is front]
+                    if pick: best = pick[0]
+            else:
+                close = [o for o in opts if o[0] - best[0] < 24]
+                if len(close) > 1:                                     # 位置上分不出：看板面内容
+                    best = max(close, key=lambda o: (round(sum(self._sim(tr, frame, rest[i][0]) for tr, i in zip(o[1], o[2])), 2), -o[0]))
+            for tr, i in zip(best[1], best[2]):
+                y = tr.register(frame, rest[i][0])
+                if y is None: y = rest[i][0]              # 板框对不准时就用检测框的位置（之后还会按板面内容微调）
+                if all(abs(y - v) > 12 for v in placed.values()):
+                    placed[tr] = y; R.remove(i); T.remove(tr)
+        return T, R
 
     def candidates(self, rects, frame):
         """属于本列、高度合理的矩形 → [(y, h)]（原分辨率）。"""
@@ -993,7 +1468,26 @@ class Column:
         return out
 
     def _hok(self, h, tr):
+        # 这一列的板都一样高时，不拿高度来否决：同一块板在上下两个停靠位看起来会差几个像素（机位的透视），
+        # 检测框的高度本身也有几个像素的出入。对调之后每个编号记的“板高”和新位置上量到的对不上，
+        # 如果因此否决，剩下的唯一分法就是“各回原位”，两块板就认反了。高度是否像一块板，candidates 已经筛过。
+        if len(self.c["heights"]) == 1: return True
         return abs(h - tr.Hfull) <= max(6, 0.03 * tr.Hfull)
+
+    def on_board(self, tr, frame, y, cover=None):
+        """这个位置上是不是黑板（没被前板挡住的那些行里，黑板色占三成以上）。
+        板框对位只看一行行的明暗变化，白墙、粉笔槽、讲台边也可能“对得上”：被挡在后面的板曾这样被定到板下方的白墙上，
+        一停几分钟，位置和板面内容都成了错的，等它重新露出来时两块板就分反了。"""
+        y0, y1 = max(0, int(y)), min(frame.shape[0], int(y) + tr.Hfull)
+        if y1 - y0 < 0.5 * tr.Hfull: return False
+        roi = frame[y0:y1:4, self.c["x0"]:self.c["x1"]:4]
+        if roi.size == 0: return False
+        rows = self.bc.mask(lab_f(roi), loose=True).mean(axis=1)
+        if cover:
+            keep = np.array([not any(a <= r < b for a, b in cover) for r in range(y0, y1, 4)])
+            if keep.sum() < 4: return True                    # 几乎全被挡住：没法看，不否决
+            rows = rows[keep]
+        return float(rows.mean()) >= 0.3
 
     def foreign(self, tr, frame, y):
         """这个位置上现在是不是"另一块板"（推拉后换了一块板过来）。
@@ -1030,22 +1524,39 @@ class Column:
         pad = 4
         return [(y - pad, y + tr.Hfull + pad) for tr, y in placed.items() if tr is not except_tr]
 
-    def _sim(self, tr, frame, y, cover=None):
+    def _sim(self, tr, frame, y, cover=None, shift=True):
+        """这块板的板面内容，和画面里 y 这个位置上的内容有多像（0–1；两边都几乎是空板时 0.5）。
+        shift：上下左右各挪几个像素取最像的。同一块板换到另一个停靠位后，看起来的高度和位置会差几个到十几个像素
+        （机位的透视、检测框的出入、板还没完全停稳），不挪的话同一块板只有 0.4–0.6，和“不同的两块写满字的板”分不开；
+        挪过之后同一块板在 0.75 以上，不同的板仍是 0.5–0.65。"""
         if tr.canvas is None: return 0.5
         if tr.quick is None: tr.quick = tr.quick_ink(tr.canvas.img)
-        A = tr.quick_ink(tr.crop(frame, y)[0]); B = tr.quick.copy()
-        if cover:
-            cr = tr.cover_rows(y, cover)[::2][:A.shape[0]]
-            A[:len(cr)][cr] = False; B[:len(cr)][cr] = False
-        na, nb = int(A.sum()), int(B.sum())
-        if na + nb < 150: return 0.5                       # 两块都几乎是空板：分不出
-        k = ell(5)
-        return (int((A & cv2.dilate(B.astype(np.uint8), k).astype(bool)).sum()) +
-                int((B & cv2.dilate(A.astype(np.uint8), k).astype(bool)).sum())) / (na + nb)
+        k = ell(5); best = 0.0
+        Bd0 = None if cover else cv2.dilate(tr.quick.astype(np.uint8), k).astype(bool)   # 没有被挡的行时，每个错位用的都是同一张：只算一次
+        for dy in (range(-24, 25, 4) if shift else (0,)):
+            A0 = tr.quick_ink(tr.crop(frame, y + dy)[0]); B = tr.quick.copy() if cover else tr.quick
+            if cover:
+                cr = tr.cover_rows(y + dy, cover)[::2][:A0.shape[0]]
+                A0[:len(cr)][cr] = False; B[:len(cr)][cr] = False
+            nb = int(B.sum()); na = int(A0.sum())
+            if na + nb < 150:                                  # 两块都几乎是空板：分不出
+                if dy == 0: return 0.5
+                continue
+            Bd = Bd0 if Bd0 is not None else cv2.dilate(B.astype(np.uint8), k).astype(bool)
+            for dx in ((-4, -2, 0, 2, 4) if shift else (0,)):
+                A = np.roll(A0, dx, axis=1) if dx else A0
+                v = (int((A & Bd).sum()) + int((B & cv2.dilate(A.astype(np.uint8), k).astype(bool)).sum())) / (na + nb)
+                if v > best: best = v
+        return best
 
-    def handle(self, t, frame, rects, person=None):
+    def handle(self, t, frame, rects, person=None, dense=False):
+        """dense：这是为了盯推拉而加密的一帧——只跟板的位置，不更新板面。"""
         cands = self.candidates(rects, frame)
         placed, covers = {}, {}
+        self.seen_t, self.this_t = getattr(self, "this_t", None), t        # 上一次处理这一列的时刻
+        if self.c["fixed_y"] is None and self.moved(cands): self.drag_until = t + 5.0
+        # 有板三秒以上没被看到（画面切走过、被挡了很久、推拉时跟丢了）：重新看到之后要核对一次有没有对调
+        if any(0 < tr.last_seen < t - 3.0 for tr in self.tracks): self.check_until = t + 8.0
         if self.c["fixed_y"] is not None:
             if self.c.get("manual"):
                 # 手动框的固定板：画面切走（比如切成电脑画面）时这个位置就不是黑板了
@@ -1059,12 +1570,18 @@ class Column:
                 self.next_id += 1; self.tracks.append(tr)
             placed[self.tracks[0]] = self.c["fixed_y"]
         else:
+            # 0) 正在拖拉：先按位置把完整露出的板分掉。
+            #    不能先做第 1 步：一块有几秒没看到的板（被挡在后面）会在自己的老位置上“对上板框”——
+            #    那里现在其实是一路跟过来的另一块板，两块板的板框长得一样。一路跟着的位置更可信。
+            if t < self.drag_until and self.tracks and cands:
+                self.assign(t, frame, list(cands), placed)
             # 1) 完整露出的板：在原位置附近精确配准（板没动或只动了一点）
             regs = []
             recent = 2.5 / self.args.fps
             for tr in self.tracks:
+                if tr in placed: continue
                 y = tr.register(frame, tr.y)
-                if y is not None:
+                if y is not None and self.on_board(tr, frame, y):
                     # 边框最清楚（完整露出）的先定；上一帧就在这里的板优先（避免两个"板"轮流占同一块物理黑板）
                     regs.append((tr.reg_score + (0.15 if t - tr.last_seen <= recent else 0.0), tr, y))
             for _, tr, y in sorted(regs, key=lambda z: -z[0]):
@@ -1074,7 +1591,10 @@ class Column:
             # 检测框就在某块已知板的原位置（配准失败，比如老师挡住大半）：认为就是它，位置不变
             for tr in self.tracks:
                 if tr in placed: continue
-                if any(abs(c[0] - tr.y) <= 4 and self._hok(c[1], tr) for c in cands) and \
+                # 检测框的上沿会随老师的遮挡上下差十来个像素，所以放宽到 14 个像素（原来是 4）。
+                # 放不进来的话，这块明明完整露着、也没动的板会落到第 2 步去“按被挡住的板”找位置，
+                # 找到一个差了几十像素的假位置：既给前后关系记了错票，下一帧又被当成“板动了”，两块板可能因此认反。
+                if any(abs(c[0] - tr.y) <= 14 and self._hok(c[1], tr) for c in cands) and \
                         all(abs(tr.y - v) > 12 for v in placed.values()) and not self.foreign(tr, frame, tr.y):
                     placed[tr] = tr.y
             # 记录联动关系：两块板都完整露出时 y1 + y2
@@ -1109,51 +1629,80 @@ class Column:
                     if best is None or tr.reg_score > best[0] + 0.02: best = (tr.reg_score, y)
                 if best is None: continue
                 y = best[1]
-                if self._sim(tr, frame, y, cover) < 0.3 and tr.seg.best is not None and tr.seg.best["n"] > 800: continue
+                if not self.on_board(tr, frame, y, cover): continue
+                # 没有在拖拉、挡着它的那块板也没动：被挡住的板不会自己换地方。这时找到的“新位置”（差几十像素）是对错了，
+                # 多半是老师挡住了它的板框。宁可这一帧不认它。
+                if t >= self.drag_until and abs(y - tr.y) > 20: continue
+                if self._sim(tr, frame, y, cover, shift=False) < 0.3 and tr.seg.best is not None and tr.seg.best["n"] > 800: continue
                 placed[tr] = y; covers[tr] = cover; tr.scan_tick = 0
+            # 还没有归属的检测框：离已定位的板远，而且不和它们大面积重叠（两块完整露出的板不可能叠在一起；
+            # 检测框和对位结果差十几个像素时，不能把同一块板再当成另一块）
             rest = [c for c in cands if all(abs(c[0] - v) > 14 for v in placed.values())
-                    and all(abs(c[0] - tr.y) > 14 for tr in self.tracks if t - tr.last_seen < 5)]
-            # 3) 推拉过、完整露出的板：比对板面内容，认出是哪一块
-            T = [tr for tr in self.tracks if tr not in placed]
-            R = list(range(len(rest)))
-            if R and T:
-                sims = sorted(((self._sim(tr, frame, rest[i][0]), i, tr) for i in R for tr in T
-                               if self._hok(rest[i][1], tr)), key=lambda z: -z[0])
-                for sim, i, tr in sims:
-                    if sim < 0.3: break
-                    if i in R and tr in T:
-                        y = tr.register(frame, rest[i][0])
-                        if y is not None and all(abs(y - v) > 12 for v in placed.values()):
-                            placed[tr] = y; R.remove(i); T.remove(tr)
-                # 两块都是空板、分不出时：联动关系 + 剩下的只有一种对应方式
-                if R and len(T) == 1 and len(R) == 1:
-                    tr = T[0]; y = tr.register(frame, rest[R[0]][0])
-                    if y is not None and self._sim(tr, frame, y) >= 0.3:
-                        placed[tr] = y; R = []; T = []
-            # 4) 剩下的：完整的板、位置稳定两帧 → 新的一块板
+                    and not any(min(c[0] + c[1], v + o.Hfull) - max(c[0], v) > 0.5 * c[1] for o, v in placed.items())]
+            # 3) 推拉过、完整露出的板：按位置认。每块还没着落的板有一个“现在大概在哪”（上次的位置，刚见过的再按速度外推），
+            #    把露出来的板分给离得最近的；这一列的板数是固定的，所以不会因为“不像”就另起一块新板。
+            #    位置上分不出（比如两帧之间两块板正好对调）时，才看前后关系和板面内容。
+            T, R = self.assign(t, frame, rest, placed)
+            # 3.5) 跟丢之后核对有没有对调（平时不做：一路跟过来的位置比内容可靠，老师挡着一块板时比内容反而容易错）。
+            #      两块板的板框长得一样，没看到的那段时间里如果对调了，两块板各占一个老位置，单看位置分不出。
+            #      这时比板面内容：“各归各位”和“对调”哪种更像；对调明显更像、而且两块都对得上，才换。
+            if t < self.check_until:
+                fullp = [tr for tr in placed if tr not in covers]
+                if len(fullp) == 2 and len(self.tracks) == 2:
+                    a, b = fullp; ya, yb = placed[a], placed[b]
+                    if abs(ya - yb) > 0.5 * a.Hfull and self._hok(b.Hfull, a):
+                        keep = self._sim(a, frame, ya) + self._sim(b, frame, yb)
+                        swap = self._sim(a, frame, yb) + self._sim(b, frame, ya)
+                        if swap - keep >= 0.25 and swap >= 1.2:
+                            placed[a], placed[b] = yb, ya
+                        self.check_until = -1e9                    # 两块都完整露出、比过一次就够了
+            # 4) 剩下的：完整的板、位置稳定两帧 → 新的一块板。
+            #    只有在已有的板都有着落、画面里确实还多出一块完整的板时，才允许比开始前识别出的块数多一块。
             new_pending = []
             for i in R:
                 y, h = rest[i]
-                if len(self.tracks) >= self.c["max_tracks"]: break
-                if any(abs(y - py) <= 3 and abs(h - ph) <= 4 for py, ph in self.pending_new):
+                if len(self.tracks) >= self.c["max_tracks"] + (0 if T else 1): break
+                # 同一个位置在三秒内又看到一次才新建。检测框本身有几个像素的出入，推拉加密时中间还会夹着看不到它的帧，
+                # 所以不要求“紧挨着的两帧、位置几乎一样”——那样被老师时挡时不挡的板要等很久才认得出。
+                if any(abs(y - py) <= 12 and abs(h - ph) <= 12 and 0 < t - pt <= 3.0 for py, ph, pt in (q for q in self.pending_new if len(q) == 3)):
                     tr = Track(self.next_id, self.c, h, y, self.info, self.bc, self.args, self.sink)
                     tr.set_ref(frame, y)
                     self.next_id += 1; self.tracks.append(tr); placed[tr] = y
                 else:
-                    new_pending.append((y, h))
-            self.pending_new = new_pending
+                    new_pending.append((y, h, t))
+            self.pending_new = new_pending + [q for q in self.pending_new if len(q) == 3 and t - q[2] < 3.0]
         # 长时间没出现、而它原来的位置已被别的板占着的"板"：多半是同一块物理黑板被认成了两块。
         # 先把它的内容存下来，再删掉，避免以后两个"板"轮流占同一块黑板、把两份内容混在一起。
+        # 只在编号比板多的时候才这样清理：板数是开始前认好的，没有多出来的编号时，一块板久不出现只是被前面的板挡住了
+        #（两块板叠在中间停几分钟很常见），删掉它，它再露出来就成了一块“新板”。
         for tr in list(self.tracks):
+            if len(self.tracks) <= self.c["max_tracks"]: break
             if tr in placed or t - tr.last_seen < 120: continue
             if any(min(tr.y + tr.Hfull, v + o.Hfull) - max(tr.y, v) > 0.7 * tr.Hfull for o, v in placed.items()):
                 tr.flush("换板前"); self.tracks.remove(tr)
+        if self.c["fixed_y"] is None:                          # 记下每块板的位置和速度，下一帧接着认
+            for tr, y in placed.items():
+                p = self.last_pos.get(tr)
+                self.vel[tr] = ((y - p[1]) / (t - p[0]) if p and 0 < t - p[0] <= 1.25 / self.args.fps and abs(y - p[1]) > 8 else 0.0)   # 对位本身有五六个像素的抖动，不算移动
+                self.last_pos[tr] = (t, y)
+            for tr in list(self.last_pos):
+                if tr not in self.tracks: self.last_pos.pop(tr, None); self.vel.pop(tr, None); self.depth.pop(tr, None)
+            # 被挡住一截的在后面，挡住它的在前面。必须是真的交叠（被挡住两成以上的高度）才算：
+            # 第 2 步的“带遮挡对位”在两块板只是上下挨着、板框没对准时也会被用到，那种情况说明不了前后；
+            # 对位差上十几到四十几个像素时，会凭空多出一成多的“交叠”（原来的门槛是一成，实测因此记过二十多张错票）。
+            for tr, cv in covers.items():
+                y = placed[tr]
+                over = [o for o, v in placed.items() if o is not tr and o not in covers
+                        and min(y + tr.Hfull, v + o.Hfull) - max(y, v) > 0.2 * tr.Hfull]
+                for o in over: self.vote(o, tr)
         if not placed: return False
+        if self.c["fixed_y"] is None and any(self.vel.get(tr, 0.0) != 0.0 for tr in placed): self.hold_until = t + 1.5
+        hold = dense or t < self.hold_until                    # 板在动（或刚停）、以及加密的那些帧：只跟位置，不更新板面
         for tr, y in placed.items():
             extra = None
             if person is not None:
                 extra = tr.crop(np.repeat(person[..., None], 3, axis=2), y)[0][..., 0] > 0
-            tr.observe(t, frame, y, extra, covers.get(tr))
+            tr.observe(t, frame, y, extra, covers.get(tr), hold)
         return True
 
     def flush(self, reason):
@@ -1222,15 +1771,18 @@ def _worker(job):
         return video, f"{type(e).__name__}: {e}"
 
 def main():
+    cv2.setNumThreads(2)
     ap = argparse.ArgumentParser(description="从板书课视频中，在擦黑板前自动截取完整板书")
     ap.add_argument("videos", nargs="+", help="视频文件，或包含视频的文件夹（可以给多个）")
     ap.add_argument("-o", "--out", default=None,
                     help="输出文件夹。只处理一个视频时就是结果文件夹；处理多个时，每个视频在其中建一个子文件夹")
     ap.add_argument("-j", "--jobs", type=int, default=1, help="同时处理几个视频（批量处理时用，默认 1）")
     ap.add_argument("--roi", type=lambda s: [int(v) for v in s.split(",")], help="手动指定一块固定黑板 x,y,w,h")
-    ap.add_argument("--fps", type=float, default=0.5, help="分析帧率，默认 0.5（每 2 秒一帧）")
+    ap.add_argument("--fps", type=float, default=None, help="分析帧率，默认 0.5（每 2 秒一帧）；快速模式默认每 3 秒一帧")
+    ap.add_argument("--preset", action="store_true", help="预设布局：画面角上的小窗只在右上（教室）、右下（电脑画面）找（北大录播的排版）")
+    ap.add_argument("--fast", action="store_true", help="快速模式：用时约少三分之一，结果可能与标准模式略有出入（停留很短的幻灯片更容易漏）")
     ap.add_argument("--start", type=float, default=0.0); ap.add_argument("--end", type=float, default=None)
-    ap.add_argument("--erase-frac", type=float, default=0.30, help="已有字迹消失超过这个比例才算擦黑板（保留 70%% 以上都算小修改）")
+    ap.add_argument("--erase-frac", type=float, default=0.20, help="已有字迹消失超过这个比例才算擦黑板（保留 80%% 以上都算小修改）")
     ap.add_argument("--erase-min-area", type=float, default=0.0012, help="擦除的最小面积（占板面比例）")
     ap.add_argument("--min-visible", type=float, default=0.85, help="真实画面里字露出不到这么多时，另附一帧能看到被挡住部分的画面")
     ap.add_argument("--composite", action="store_true", help="输出拼出来的“去人”黑板（旧做法），而不是真实画面")
@@ -1239,16 +1791,22 @@ def main():
     ap.add_argument("--occ-margin", type=float, default=1.0, help="遮挡区域外扩倍数（老师边缘残影多时调大）")
     ap.add_argument("--yolo", action="store_true", help="额外用 YOLOv8-seg 检测人（需 pip install ultralytics）")
     ap.add_argument("--no-ppt", action="store_true", help="不导出 PPT 画面")
+    ap.add_argument("--no-board", action="store_true", help="不截板书，只截幻灯片（整节都是电脑画面的录像用）")
     ap.add_argument("--regions", default=None, help="手动区域设置文件（默认自动找视频旁边的「视频名.区域.json」或「区域设置.json」）")
     ap.add_argument("--no-regions", action="store_true", help="忽略手动区域设置，全部自动识别")
-    ap.add_argument("--no-hwaccel", action="store_true", help="不用 Mac 的硬件解码")
+    ap.add_argument("--no-hwaccel", action="store_true", help=argparse.SUPPRESS)      # 已是默认，留着只为兼容旧的调用
+    ap.add_argument("--hwaccel", action="store_true", help="用 Mac 的硬件解码（默认用软件解码：课程录像上软件解码更快）")
     ap.add_argument("--budget", type=float, default=None,
                     help="每次最多运行多少秒，到时把进度存起来；再运行同一命令会接着处理（运行时长受限的环境用）")
     ap.add_argument("--save-cands", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--shadow", action="store_true",
+                    help="影子模式：另外记下每处笔迹的出现和消失时间，结束后在输出文件夹的「影子模式」里列出可能漏截的内容；不改变输出的图片")
     ap.add_argument("--debug", action="store_true", help="输出调试视频 debug.mp4")
     args = ap.parse_args()
+    args.fps_given = args.fps is not None
     global USE_HWACCEL
-    if args.no_hwaccel: USE_HWACCEL = False
+    USE_HWACCEL = bool(args.hwaccel) and not args.no_hwaccel and sys.platform == "darwin"
+    if args.fps is None: args.fps = (1.0 / 3.0) if args.fast else 0.5
 
     videos = []
     for p in args.videos:
@@ -1263,12 +1821,16 @@ def main():
         if run(a) == "partial": sys.exit(3)
         return
     jobs = []
+    seen = set()
     for v in videos:
-        name = os.path.splitext(os.path.basename(v))[0] + "_板书"
+        name = os.path.basename(v) + "_板书"
         out = os.path.join(args.out, name) if args.out else os.path.join(os.path.dirname(v), name)
+        key = os.path.normcase(os.path.abspath(out))
+        if key in seen: sys.exit("输出目录重复，请分别处理同名视频。")
+        seen.add(key)
         jobs.append((v, out))
     n = max(1, min(args.jobs, len(jobs)))
-    threads = max(1, (os.cpu_count() or 2) // n)
+    threads = min(2, max(1, (os.cpu_count() or 2) // n))
     print(f"共 {len(jobs)} 个视频，同时处理 {n} 个", flush=True)
     t0 = time.time(); fails = []
     if n == 1:
@@ -1283,8 +1845,26 @@ def main():
                 print(f"===== {os.path.basename(v)}：{'完成' if not err else '出错：' + err}", flush=True)
                 if err: fails.append((v, err))
     print(f"\n全部完成：{len(jobs) - len(fails)} 个成功，{len(fails)} 个出错，总用时 {(time.time() - t0) / 60:.1f} 分钟")
+    if fails: sys.exit(1)
 
 def run(args):
+    global FAST
+    FAST = bool(getattr(args, "fast", False)); slide_capture.FAST = FAST
+    slide_capture.PRESET = bool(getattr(args, "preset", False))
+    if getattr(args, "fps", None) is None: args.fps = (1.0 / 3.0) if FAST else 0.5
+    # 快速模式只解关键帧（见 keyframe_frames）：分析的间隔就是关键帧的间隔，按秒定的门槛据此换算。
+    # 没有用 --fps 指定间隔、没用硬件解码、关键帧间隔合适时才这样做；NOTES_FAST_KEYFRAMES=0 可以关掉（对比用）。
+    kts = []
+    if FAST and not getattr(args, "fps_given", False) and not USE_HWACCEL and os.environ.get("NOTES_FAST_KEYFRAMES", "1") != "0":
+        kts = keyframe_times(args.video)
+        gap = float(np.median(np.diff(kts))) if len(kts) >= 3 else 0.0
+        if KEY_MIN <= gap <= KEY_MAX: args.fps = 1.0 / gap
+        else: kts = []
+    dense = max(1, int(round(2.0 / args.fps / 1.0)))         # 加密帧固定每 0.5 秒一帧：每 2 秒分析一帧时是 4 倍，每 3 秒时是 6 倍
+    # 快速模式不加密：板在推拉、翻页、切换镜头时也不补每 0.5 秒一帧，只看分析帧。
+    # 代价：推拉黑板跟得没那么细，停留不到两三秒的幻灯片多半存不到。
+    if FAST: dense = 1
+    source_stamp = results.stamp(args.video)
     info = probe(args.video)
     settings = None
     if not args.no_regions and not args.roi:
@@ -1293,6 +1873,12 @@ def run(args):
             settings = slide_capture.load_settings(sp, info["w"], info["h"])
             if settings: print(f"使用手动区域设置：{sp}", flush=True)
     args.debug_log = None
+    args.shadow_obj = None
+    if getattr(args, "shadow", False):
+        if args.budget: print("影子模式不支持 --budget 分段运行，本次不启用。", flush=True)
+        else:
+            import board_shadow
+            args.shadow_obj = board_shadow.Shadow(os.environ.get("NOTES_SHADOW_RECORD"))      # 环境变量只给调试用：把逐帧字迹另存一份
     out = args.out or os.path.splitext(args.video)[0] + "_板书"
     for sub in ("board", "board_enhanced", "board_print", "ppt"):
         os.makedirs(os.path.join(out, sub), exist_ok=True)
@@ -1316,7 +1902,7 @@ def run(args):
         for c in cinfo:
             cv2.rectangle(prev, (int(c["x0"] * s), 2), (int(c["x1"] * s), prev.shape[0] - 3), (0, 0, 255), 2)
             cv2.putText(prev, c["name"], (int(c["x0"] * s) + 8, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
-        cv2.imwrite(os.path.join(out, "roi_preview.jpg"), prev)
+        write_image(os.path.join(out, "roi_preview.jpg"), prev)
         del samples
 
     rect_min = rect_limits(cinfo, info)
@@ -1334,15 +1920,15 @@ def run(args):
                 sf = tr.second_frame(rec, seg_start if seg_start is not None else rec["t"], missing, t_frame)
                 if sf is not None:
                     img2, t_frame2, vis2 = sf
-                    p2 = p[:-4] + "_2.png"; cv2.imwrite(p2, img2)
+                    p2 = p[:-4] + "_2.png"; write_image(p2, img2)
         # 整段时间的真实画面里都几乎找不到这些字：不是真的板书（幕布、影子、反光在虚拟黑板上留下的假字迹）
         ss = seg_start if seg_start is not None else rec["t"]
         fr0 = tr._frames(rec["ink"].shape, ss)
         phantom = (rf is not None and vis_frac < 0.3 and (vis2 is None or vis2 < 0.5)
                    and bool(fr0) and fr0[0]["t"] <= ss + 30)
-        cv2.imwrite(p, img)
+        write_image(p, img)
         # 命名/排序用的时间 = min(板面最后一次更新完成, 擦除/结束)，避免没擦的板排到最后
-        cands.append(dict(path=p, col=tr.col["name"], track=tr.name, y=tr.y,
+        cands.append(dict(path=p, wide=rf is not None and MARGIN > 0, col=tr.col["name"], track=tr.name, y=tr.y,
                           t=min(rec.get("t_done", rec["t"]), rec["t"]), t_event=rec["t"],
                           t_half=rec.get("t_half", rec["t"]), t_frame=t_frame, visible=round(vis_frac, 3),
                           phantom=phantom, path2=p2, t_frame2=t_frame2, visible2=None if vis2 is None else round(vis2, 3),
@@ -1374,9 +1960,86 @@ def run(args):
             print("    YOLO 不可用，改用内置方法：", e)
 
     dbg = None
-    print(f"[2/3] 逐帧分析（约每 {1 / args.fps:.1f} 秒一帧）...", flush=True)
+    print(f"[2/3] 逐帧分析（约每 {1 / args.fps:.1f} 秒一帧{'，快速模式' if FAST else ''}）...", flush=True)
     last_print = start; last_prog = start
-    for t, frame in read_frames(args.video, info, fps=args.fps, start=start, end=args.end):
+    # 解码的间隔是分析间隔的四分之一（默认每 0.5 秒一帧）。多出来的帧（“加密帧”）只看黑板有没有被推拉：没有就直接跳过；
+    # 有，就只处理正在拖拉的那一列。这样板在动的几秒里每 0.5 秒看一次，能拍到“推到一半”的样子，并把每块板一路跟到新的位置。
+    movable = any(c.c["fixed_y"] is None for c in cols) and not args.roi
+    step = 0
+    # 幻灯片也用这些加密帧，但只在画面刚切换过的几秒里用：老师常常切到电脑画面放几秒就切回来，
+    # 按平时的节奏（先要连续两帧、也就是 4 秒看不到黑板，再等画面稳定）停留不到六七秒的页面来不及存。
+    # 画面一有大的切换，接下来 SLIDE_FAST 秒里每一帧（0.5 秒）都看幻灯片，“看不到黑板”也按这些帧来数。
+    # 正在看的电脑画面（全屏 / 角上的幻灯片小窗）翻了页也一样（sg.flipped）：全屏幻灯片之间翻页
+    # 只变一成左右的像素，够不上“大的切换”，原来老师快速翻页时只停一两秒的页存不到。
+    SLIDE_FAST = 8.0
+    fast_until = -1e9; fast_miss = 0; prev_thumb = None
+
+    def board_now(frame, rects):
+        """这一帧画面里看不看得到黑板（便宜的判断，只在画面刚切换过的几秒里用）。"""
+        for c in cols:
+            if c.c["fixed_y"] is not None:
+                if not c.c.get("manual"): return True
+                y0, h0 = c.c["fixed_y"], c.c["heights"][0]
+                roi = frame[max(0, y0):y0 + int(h0):4, c.c["x0"]:c.c["x1"]:4]
+                if roi.size and bc.mask(lab_f(roi), loose=True).mean() >= 0.3: return True
+            elif c.candidates(rects, frame) or c.partial_candidates(rects): return True
+        return False
+
+    # 过热保护：逐帧分析是最费处理器的一段。每隔两秒看一次处理器温度，偏热就干一段歇一段，太热就停下来等它凉；
+    # 歇着的时候不读下一帧，解码的 ffmpeg 也跟着停。分别通知界面减速、暂停降温和恢复。
+    def heat_report(state, temp):
+        if PROGRESS: print("@继续" if state == "继续" else f"@{state} {temp:.0f}", flush=True)
+        elif state in ("减速", "降温") and not getattr(heat_report, "said", False):
+            heat_report.said = True
+            action = "已减速" if state == "减速" else "已暂停"
+            print(f"    处理器温度 {temp:.0f}°C，{action}，降温后自动恢复", flush=True)
+    guard = thermal.Guard(heat_report) if thermal is not None else None
+
+    def board_regions(frame, small, locate, measure):
+        """同一帧只算一次黑板色掩膜。没有黑板列时，幻灯片判断一直按占比 0 处理。"""
+        if not cols: return [], 0.0
+        measure = measure and bc.mode == "green"
+        if not locate and not measure: return [], 0.0
+        lab = lab_f(small if small is not None else detection_frame(frame))
+        mask = bc.mask(lab)
+        rects = find_rects(lab, bc, *rect_min, m=mask) if locate else []
+        return rects, float(mask.mean()) if measure else 0.0
+
+    def thumb_of(small):
+        return cv2.cvtColor(cv2.resize(small, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.int16)
+
+    keymode = bool(kts) and not args.roi
+    if keymode:
+        print(f"    快速模式：只解关键帧（每 {1 / args.fps:.2f} 秒一个）", flush=True)
+        frames = keyframe_frames(args.video, info, start, args.end, lambda *a: False)
+    else:
+        frames = ((t, f, None) for t, f in read_frames(args.video, info, fps=args.fps * dense, start=start, end=args.end))
+    received_frame = False
+    for t, frame, key in frames:
+        received_frame = True
+        step += 1
+        regular = (not (step - 1) % dense) if key is None else key
+        if guard is not None: guard.check()
+        fast = False
+        small0 = detection_frame(frame) if FAST and not args.no_ppt else None
+        if not args.no_ppt:
+            thumb = thumb_of(frame if small0 is None else small0)
+            flip = sg.flipped(frame, thumb)                      # 每帧都要调用：它记着每个电脑画面上一帧的缩略图
+            if (prev_thumb is not None and float((np.abs(thumb - prev_thumb) > 25).mean()) > 0.3) or flip:   # 画面大变 / 电脑画面翻了页
+                if t >= fast_until: fast_miss = 0 if was_board else 2
+                fast_until = t + SLIDE_FAST
+            prev_thumb = thumb
+            fast = t < fast_until
+        if not regular:
+            # 快速模式没有加密帧；标准模式保留推拉跟踪和翻页后的加密查看。
+            if movable or fast:
+                rects, bfrac = board_regions(frame, small0, locate=movable, measure=fast)
+                for c in cols:
+                    if c.c["fixed_y"] is None and c.busy(t, c.candidates(rects, frame)): c.handle(t, frame, rects, dense=True)
+                if fast:
+                    fast_miss = 0 if board_now(frame, rects) else fast_miss + 1
+                    sg.step(t, frame, fast_miss < 2 and bool(cols), bfrac, thumb)
+            continue
         if t - last_print >= 300:
             print(f"    已处理到 {fmt_t(t)}  （用时 {elapsed0 + time.time() - t0:.0f}s）", flush=True); last_print = t
         if PROGRESS and t - last_prog >= 16:                    # 给图形界面用的进度（视频时间 / 总时长）
@@ -1394,9 +2057,7 @@ def run(args):
             os.replace(state_path + ".tmp", state_path)
             print(f"[未完成] 已处理到 {fmt_t(t)}，进度已保存。再运行同一条命令即可继续。", flush=True)
             return "partial"
-        small = cv2.resize(frame, (DET_W, int(round(info["h"] * DET_W / info["w"]))), interpolation=cv2.INTER_AREA)
-        small_lab = lab_f(small)
-        rects = find_rects(small_lab, bc, *rect_min) if (cols and not args.roi) else []
+        rects, bfrac = board_regions(frame, small0, locate=not args.roi, measure=not args.no_ppt)
         person = None
         if yolo is not None:
             r = yolo(frame, classes=[0], verbose=False)[0]
@@ -1419,8 +2080,11 @@ def run(args):
                 was_board = False
         if not args.no_ppt:
             # 幻灯片：手动框的 PPT 区域随时都在看（可以和板书同时出现）；没有手动区域在用、也看不到黑板时看整个画面
-            bfrac = float(bc.mask(small_lab).mean()) if (cols and bc.mode == "green") else 0.0
-            sg.step(t, frame, was_board and bool(cols), bfrac)
+            if fast:                                             # 画面刚切换过：和加密帧用同一个“看不到黑板”的计数
+                fast_miss = 0 if seen else fast_miss + 1
+                sg.step(t, frame, fast_miss < 2 and bool(cols), bfrac, thumb)
+            else:
+                sg.step(t, frame, was_board and bool(cols), bfrac, thumb)
         if args.debug:
             tiles = [tr.last_dbg for c in cols for tr in c.tracks if tr.last_dbg is not None and tr.last_seen == t]
             DH = 700 * max(1, sum(len(c.tracks) for c in cols))
@@ -1437,10 +2101,13 @@ def run(args):
             canvas_img = np.vstack([canvas_img, np.zeros((dbg_h - canvas_img.shape[0], 960, 3), np.uint8)])
             dbg.write(canvas_img)
     for c in cols: c.flush("视频结束")
+    if not received_frame: raise RuntimeError("没有读取到视频帧，请检查视频及所选时间段。")
     sg.close(); slides = sg.records
     if dbg is not None: dbg.release()
     nf = sum(tr.n_full for c in cols for tr in c.tracks); ns = sum(tr.n_skip for c in cols for tr in c.tracks)
     print(f"    板面画面没有变化而跳过的比例：{ns / max(1, nf + ns):.0%}", flush=True)
+    if guard is not None and guard.paused >= 1:
+        print(f"    过热保护：为降温共歇了 {guard.paused:.0f} 秒，处理器最高 {guard.peak:.0f}°C", flush=True)
 
     # ------------------------------------------------------------- 去重 + 输出
     print("[3/3] 去重并导出图片 ...", flush=True)
@@ -1450,23 +2117,29 @@ def run(args):
                             meta=json.dumps([{k: c.get(k) for k in ("col", "track", "t", "n", "reason", "t_event", "seg_start", "area", "path")} for c in cands], ensure_ascii=False))
     kept = select_boards(cands, [c["name"] for c in cinfo], args.dedup, keep_frac=1 - args.erase_frac)
     kept.sort(key=lambda c: c.get("t_half", c["t"]))
+    if args.shadow_obj is not None:                           # 影子模式：对照最终保存的板书，列出没有被拍到的笔迹
+        sh = args.shadow_obj.finish(kept, os.path.join(out, "影子模式"))
+        print("影子模式：存在较久的笔迹中 %s 被已存板书拍到；可能漏截 %d 处 → %s"
+              % ("—" if sh["coverage"] is None else "%.1f%%" % (100 * sh["coverage"]), len(sh["items"]), os.path.join(out, "影子模式", "漏截清单.html")), flush=True)
     boards = []
     for i, c in enumerate(kept, 1):
-        img = trim_frame(cv2.imread(c["path"]), bc)
+        # 带四周一圈的真实画面原样导出；拼出来的虚拟黑板（没有真实画面可用时）仍把边上残留的板框切掉
+        keep = (lambda im: im) if c.get("wide") else (lambda im: trim_frame(im, bc))
+        img = keep(read_image(c["path"]))
         base = f"board_{i:03d}_{fmt_tf(c.get('t_half', c['t']))}_{c['col']}"
-        cv2.imwrite(os.path.join(out, "board", base + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        write_image(os.path.join(out, "board", base + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
         enh, pr = enhance(img, c["abs_thr"])
-        cv2.imwrite(os.path.join(out, "board_enhanced", base + ".jpg"), enh, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        cv2.imwrite(os.path.join(out, "board_print", base + ".png"), pr)
+        write_image(os.path.join(out, "board_enhanced", base + ".jpg"), enh, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        write_image(os.path.join(out, "board_print", base + ".png"), pr)
         file2 = None
         if c.get("path2"):
             # 第一帧有不少字被挡住：另一帧（被挡住的字在这一帧里露出来了），文件名后加“_另一帧”
             file2 = base + "_另一帧"
-            img2 = trim_frame(cv2.imread(c["path2"]), bc)
-            cv2.imwrite(os.path.join(out, "board", file2 + ".jpg"), img2, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            img2 = keep(read_image(c["path2"]))
+            write_image(os.path.join(out, "board", file2 + ".jpg"), img2, [cv2.IMWRITE_JPEG_QUALITY, 95])
             enh2, pr2 = enhance(img2, c["abs_thr"])
-            cv2.imwrite(os.path.join(out, "board_enhanced", file2 + ".jpg"), enh2, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            cv2.imwrite(os.path.join(out, "board_print", file2 + ".png"), pr2)
+            write_image(os.path.join(out, "board_enhanced", file2 + ".jpg"), enh2, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            write_image(os.path.join(out, "board_print", file2 + ".png"), pr2)
         boards.append(dict(file=base, panel=c["col"], track=c["track"], t=round(c["t"], 1), t_event=round(c["t_event"], 1),
                            t_start=round(c["seg_start"], 1), t_half=round(c.get("t_half", c["t"]), 1),
                            t_frame=round(c.get("t_frame", c["t"]), 1), visible=c.get("visible"),
@@ -1475,9 +2148,12 @@ def run(args):
                            reason=c["reason"], ink_pixels=c["n"]))
     if not args.save_cands: shutil.rmtree(tmp, ignore_errors=True)
     elapsed_total = elapsed0 + time.time() - t0
-    meta = dict(video=os.path.abspath(args.video), columns=cinfo, boards=boards, slides=slides, candidates=len(cands))
-    json.dump(meta, open(os.path.join(out, "index.json"), "w"), ensure_ascii=False, indent=1)
+    if source_stamp != results.stamp(args.video):
+        raise RuntimeError("录像已更改，未保存本次索引，请重新截取。")
+    meta = dict(video=os.path.abspath(args.video), source_stamp=source_stamp, columns=cinfo, boards=boards, slides=slides, candidates=len(cands))
     write_html(out, meta)
+    # 索引是本次截取完成的标志，所有结果写入成功后才发布。
+    publish(os.path.join(out, "index.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode())
     print(f"完成：{len(boards)} 张板书，{len(slides)} 张幻灯片 → {out}  （总用时 {elapsed_total:.0f}s）")
 
 # ------------------------------------------------------------------ 截图筛选（去重）
@@ -1600,7 +2276,7 @@ def select_boards(cands, col_names, dedup=0.95, log=None, keep_frac=0.7):
                 if c["core"] > 1.6 * d["core"] + 300: continue
                 v, miss, na = contain(c["strong"], d["ink"], quick=0.75, ret_na=True)
                 strict = 1 - miss / max(1, na)
-                # 小修改都算同一版：这张的字有 70% 以上（和擦除判定同一个标准）在更晚那张里还在，就只留更晚那张
+                # 小修改都算同一版：这张的字有 80% 以上（和擦除判定同一个标准）在更晚那张里还在，就只留更晚那张
                 if ((v >= dedup and miss < 2 * n_small) or (v >= 0.75 and miss < n_small)
                         or (v >= 0.8 and strict >= keep_frac)):
                     v2, _ = contain(c["strong"], d["strong"])
@@ -1648,7 +2324,7 @@ def select_boards(cands, col_names, dedup=0.95, log=None, keep_frac=0.7):
     return kept
 
 def write_html(out, meta):
-    items = [("board", b.get("t_half", b["t"]), b) for b in meta["boards"]] + [("ppt", s["t"], s) for s in meta["slides"]]
+    items = [("board", b.get("t_half", b["t"]), b) for b in meta["boards"]] + [("ppt", s.get("t_main", s["t"]), s) for s in meta["slides"]]
     items.sort(key=lambda z: z[1])
     cards = []
     for kind, t, r in items:
@@ -1681,7 +2357,7 @@ def write_html(out, meta):
 .tabs a{{margin-right:12px;font-size:13px}} img{{width:100%;border-radius:6px;margin-top:6px}}</style>
 <h2>{html.escape(os.path.basename(meta['video']))}：{len(meta['boards'])} 张板书，{len(meta['slides'])} 张幻灯片</h2>
 {''.join(cards)}"""
-    open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(doc)
+    publish(os.path.join(out, "index.html"), doc.encode())
 
 if __name__ == "__main__":
     main()

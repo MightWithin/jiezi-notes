@@ -8,7 +8,7 @@ try {
     $request = [Net.HttpWebRequest]::Create($uri)
     $request.Timeout = 30000
     $request.ReadWriteTimeout = 30000
-    $request.UserAgent = 'ZhimaTingke-Component-Manager/1.0'
+    $request.UserAgent = 'JieziTingke-Component-Manager/1.0'
     $response = $request.GetResponse()
     if ($response.ResponseUri.Scheme -ne 'https') { throw 'HTTPS required' }
     $inputStream = $response.GetResponseStream()

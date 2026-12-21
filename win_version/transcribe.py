@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone macOS/Linux lecture transcription using Beijing DashScope."""
+"""Standalone lecture transcription using Beijing DashScope."""
 import argparse
 import fcntl
 import getpass
@@ -38,16 +38,14 @@ def record_query(state, response):
 
 def program(name):
     found = shutil.which(name)
-    if not found and Path('/opt/homebrew/bin', name).is_file():
-        found = str(Path('/opt/homebrew/bin', name))
     if not found:
-        raise RuntimeError('未找到 %s。Mac 请先运行 brew install ffmpeg。' % name)
+        raise RuntimeError('未找到 %s。请在设置中安装视频处理组件。' % name)
     return found
 
 def prepare(source, folder, track):
     info = json.loads(subprocess.check_output([
         program('ffprobe'), '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(source)
-    ], text=True))
+    ]))
     streams = [s for s in info.get('streams', []) if s.get('codec_type') == 'audio']
     if track < 0 or track >= len(streams):
         raise RuntimeError('所选音轨不存在；文件中共有 %d 条音轨。' % len(streams))
@@ -55,26 +53,44 @@ def prepare(source, folder, track):
     if duration <= 0 or duration > 12 * 3600:
         raise RuntimeError('无法确认时长，或文件超过 12 小时。')
     print('音轨数：%d；选中第 %d 条；时长约 %.1f 分钟。' % (len(streams), track + 1, duration / 60))
-    print('生成 16 kHz 单声道 WAV（多声道混合；不降噪、不改变播放速度）。', flush=True)
-    if duration * 32000 + 4096 > 1_000_000_000:
-        raise RuntimeError('生成的 WAV 将超过临时上传的 1 GB 限制，请先将课程分段。')
-    audio = folder / 'audio.wav'
-    if not audio.exists():
-        temporary = folder / 'audio.partial.wav'
-        subprocess.run([
-            program('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-            '-i', str(source), '-map', '0:a:%d' % track, '-vn', '-ac', '1', '-ar', '16000',
-            '-c:a', 'pcm_s16le', str(temporary)
-        ], check=True)
-        temporary.replace(audio)
+    # 上传压缩过的音频：原来上传 16 kHz 的 WAV，两小时约 230 MB；
+    # 压成 Opus 32 kbps 约 30 MB，语音识别不受影响。百炼的录音文件识别支持 opus / ogg / m4a / wav 等格式。
+    # 本机的 ffmpeg 没有 Opus 编码器时改用 AAC（m4a），再不行才用 WAV。以前留下的 audio.wav 照旧使用（续传）。
+    for old in ('audio.wav', 'audio.ogg', 'audio.m4a'):
+        if (folder / old).exists():
+            audio = folder / old
+            break
+    else:
+        audio = None
+        for suffix, codec in (('.ogg', ['-c:a', 'libopus', '-b:a', '32k', '-application', 'voip']),
+                              ('.m4a', ['-c:a', 'aac', '-b:a', '48k']),
+                              ('.wav', ['-c:a', 'pcm_s16le'])):
+            print('生成 16 kHz 单声道音频（%s；多声道混合；不降噪、不改变播放速度）。' % suffix[1:], flush=True)
+            temporary = folder / ('audio.partial' + suffix)
+            done = subprocess.run([
+                program('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                '-i', str(source), '-map', '0:a:%d' % track, '-vn', '-ac', '1', '-ar', '16000',
+                *codec, str(temporary)
+            ])
+            if done.returncode == 0 and temporary.exists() and temporary.stat().st_size > 0:
+                audio = folder / ('audio' + suffix)
+                temporary.replace(audio)
+                break
+            if temporary.exists(): temporary.unlink()
+        if audio is None:
+            raise RuntimeError('无法从视频中提取音频。')
     if audio.stat().st_size > 1_000_000_000:
-        raise RuntimeError('音频超过临时上传的 1 GB 限制。')
+        raise RuntimeError('音频超过临时上传的 1 GB 限制，请先将课程分段。')
     return audio, info
 
 def save(path, value):
     temporary = path.with_suffix(path.suffix + '.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
     temporary.replace(path)
+
+class Rejected(RuntimeError):
+    """服务明确拒绝请求，区分超时和结果未知。"""
+
 
 def api(route, key, body=None, extra=None):
     headers = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'}
@@ -89,7 +105,8 @@ def api(route, key, body=None, extra=None):
             code = json.loads(error.read()).get('code', 'Unknown')
         except Exception:
             code = 'Unknown'
-        raise RuntimeError('百炼请求失败：HTTP %s，错误代码 %s。' % (error.code, code)) from None
+        failure = Rejected if error.code in (400, 401, 403, 413, 422, 429) else RuntimeError
+        raise failure('百炼请求失败：HTTP %s，错误代码 %s。' % (error.code, code)) from None
 
 def upload(path, key):
     query = urllib.parse.urlencode({'action': 'getPolicy', 'model': MODEL})
@@ -135,37 +152,104 @@ def timestamp(ms, srt=False):
     result = '%02d:%02d:%02d' % (hours, minutes, seconds)
     return result + (',%03d' % milliseconds if srt else '')
 
-def export(result, folder):
+def task_identity(source, track=0):
+    source = Path(source)
+    st = source.stat()
+    return [str(source), st.st_size, st.st_mtime_ns, track, MODEL]
+
+
+def task_name(identity):
+    suffix = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12]
+    return Path(identity[0]).stem + '-' + suffix
+
+
+def task_stamp(identity, state):
+    # 同一路径的录像可能在排队时被替换，旧任务也可能已经被处理。
+    return hashlib.sha256(json.dumps([identity, state.get("task_id"), bool(state.get("submitting")), bool(state.get('rejected'))]).encode()).hexdigest()
+
+
+def failed_task(state):
+    """仅明确失败的任务允许重新提交。确认只对这一个旧任务有效。"""
+    last = state.get('last_query') or {}
+    if not isinstance(last, dict) or not isinstance(state.get('task_id'), str): return None
+    terminal = ('FAILED', 'CANCELED')
+    failed = last.get('task_status') in terminal or (
+        last.get('task_status') == 'SUCCEEDED' and len(last.get('results') or []) == 1
+        and last['results'][0].get('subtask_status') in terminal)
+    if failed and state.get('task_id') and not state.get('submitting'):
+        return hashlib.sha256(state['task_id'].encode()).hexdigest()
+
+
+def export(result, folder, repair=False):
     transcripts = result.get('transcripts', [])
     sentences = sorted([s for t in transcripts for s in t.get('sentences', [])], key=lambda s: s['begin_time'])
     if not transcripts:
         raise RuntimeError('返回结果没有转写内容，请检查原始结果。')
-    save(folder / '原始结果.json', result)
-    (folder / '完整原文.txt').write_text('\n\n'.join(t.get('text', '') for t in transcripts), encoding='utf-8')
-    (folder / '带时间戳原文.md').write_text('# 课程转写（机器初稿，公式待核对）\n\n' + '\n\n'.join('[%s] %s' % (timestamp(s['begin_time']), s['text']) for s in sentences), encoding='utf-8')
-    (folder / '课程字幕.srt').write_text('\n\n'.join('%d\n%s --> %s\n%s' % (i, timestamp(s['begin_time'], True), timestamp(s['end_time'], True), s['text']) for i, s in enumerate(sentences, 1)) + '\n', encoding='utf-8')
+    if not repair:
+        save(folder / '原始结果.json', result)
+
+    def write(name, text):
+        path = folder / name
+        if repair and path.is_file() and path.stat().st_size:
+            return  # 不覆盖已校订的稿件和字幕
+        save_file = path.with_suffix(path.suffix + '.tmp')
+        save_file.write_text(text, encoding='utf-8')
+        save_file.replace(path)
+
+    write('完整原文.txt', '\n\n'.join(t.get('text', '') for t in transcripts))
+    write('带时间戳原文.md', '# 课程转写（机器初稿，公式待核对）\n\n' + '\n\n'.join('[%s] %s' % (timestamp(s['begin_time']), s['text']) for s in sentences))
+    write('课程字幕.srt', '\n\n'.join('%d\n%s --> %s\n%s' % (i, timestamp(s['begin_time'], True), timestamp(s['end_time'], True), s['text']) for i, s in enumerate(sentences, 1)) + '\n')
     vtt = '\n\n'.join('%s --> %s\n%s' % (timestamp(s['begin_time'], True).replace(',', '.'), timestamp(s['end_time'], True).replace(',', '.'), s['text']) for s in sentences)
-    (folder / '课程字幕.vtt').write_text('WEBVTT\n\n' + vtt + '\n', encoding='utf-8')
+    write('课程字幕.vtt', 'WEBVTT\n\n' + vtt + '\n')
     if not sentences:
         print('注意：服务未返回句级时间戳，字幕为空；完整原文仍已保存。')
 
+    # 全部结果落盘后才清理本次任务的音频。准备、失败和中断时仍可续传。
+    for ext in ('ogg', 'm4a', 'wav'):
+        for name in ('audio.', 'audio.partial.'):
+            temporary = folder / (name + ext)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                print('未能删除临时音频：', temporary.name)
+
+
 def run(args, source, folder, context, vocabulary):
     state_path = folder / '任务.json'
-    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
     can_resubmit = bool(state.get('task_id')) and getattr(args, 'resubmit_unknown', False)
-    identity = [str(source), source.stat().st_size, source.stat().st_mtime_ns, args.audio_track, MODEL]
+    identity = task_identity(source, args.audio_track)
     if state and state.get('source') != identity:
         raise RuntimeError('同名任务对应不同文件，请先给新的音频改名。')
     if state.get('task_id') and 'submitted_at' not in state:
         # Legacy task files were written when submission returned; preserve that estimate.
         state['submitted_at'] = state_path.stat().st_mtime
         state['submitted_at_estimated'] = True
-    if (folder / '原始结果.json').exists():
-        export(json.loads((folder / '原始结果.json').read_text()), folder)
+    from video_results import usable
+    if usable(folder):
+        export(json.loads((folder / '原始结果.json').read_text(encoding='utf-8')), folder, repair=True)
         print('已有结果，已重新导出，不会重复提交：', folder)
         return
+    expected = getattr(args, "expected_task", None)
+    if expected and expected != task_stamp(identity, state):
+        raise RuntimeError('录像或转录任务已更改，请核对后重新开始。')
+    raw = folder / '原始结果.json'
+    if raw.exists():
+        if not state.get('task_id') and (not expected or not getattr(args, 'confirm_repair', False)):
+            raise RuntimeError('原始结果损坏，请在界面重新确认转录，可能再次收费。')
+        raw.replace(folder / ('原始结果-损坏-' + uuid.uuid4().hex + '.json'))
     if state.get('submitting') and not state.get('task_id'):
         raise RuntimeError('上次提交结果不确定。请先在百炼核查任务，避免重复收费；不要直接删除任务文件。')
+    retry = getattr(args, 'retry_failed', None)
+    if retry:
+        if retry != failed_task(state) or args.prepare_only:
+            raise RuntimeError('任务状态已更改，请重新确认转录。')
+        # 保留原记录至即将提交时。准备、上传中断不会丢失原有授权边界。
+        history = folder / '历史任务'
+        history.mkdir(exist_ok=True)
+        save(history / ('任务-' + retry + '.json'), state)
+        state = {}
+        can_resubmit = False
     if args.prepare_only or not state.get('task_id'):
         audio, info = prepare(source, folder, args.audio_track)
         save(folder / '输入信息.json', {'source': str(source), 'audio_track': args.audio_track, 'media': info})
@@ -191,6 +275,8 @@ def run(args, source, folder, context, vocabulary):
     if not key:
         raise RuntimeError('没有输入密钥。')
     if not state.get('task_id'):
+        if expected and task_identity(source, args.audio_track) != identity:
+            raise RuntimeError('录像已更改，未上传音频。')
         print('正在上传音频，请保持终端打开……', flush=True)
         url = upload(audio, key)
         body = {'model': MODEL, 'input': {'file_urls': [url]}, 'parameters': {'language_hints': ['zh', 'en'], 'channel_id': [0], 'diarization_enabled': False}}
@@ -202,7 +288,12 @@ def run(args, source, folder, context, vocabulary):
                  'submitting': True, 'submitted_at': time.time(), 'api_base': BASE}
         save(state_path, state)
         print('上传完成，提交转写任务……', flush=True)
-        response = api('/services/audio/asr/transcription', key, body, {'X-DashScope-Async': 'enable', 'X-DashScope-OssResourceResolve': 'enable'})
+        try:
+            response = api('/services/audio/asr/transcription', key, body, {'X-DashScope-Async': 'enable', 'X-DashScope-OssResourceResolve': 'enable'})
+        except Rejected:
+            state.update(submitting=False, rejected=True)
+            save(state_path, state)
+            raise
         state['task_id'] = response['output']['task_id']
         state['submitting'] = False
         save(state_path, state)
@@ -273,6 +364,9 @@ def main():
     parser.add_argument('--hotwords-file', type=Path, help='UTF-8 术语文件，每行一个，中英文均可')
     parser.add_argument('--audio-track', type=int, default=0, help='音轨序号，从 0 开始，默认第一条')
     parser.add_argument('--prepare-only', action='store_true', help='仅本地提取音轨，不上传、不计费')
+    parser.add_argument('--confirm-repair', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--retry-failed', help=argparse.SUPPRESS)
+    parser.add_argument('--expected-task', help=argparse.SUPPRESS)
     parser.add_argument('--resubmit-unknown', action='store_true',
                         help='明确允许旧任务连续三次 UNKNOWN 后归档并重新提交一次（可能再次收费）；已有结果优先使用')
     args = parser.parse_args()
@@ -294,9 +388,8 @@ def main():
                 vocabulary[word.strip()] = 2
         if len(vocabulary) > 2000:
             raise RuntimeError('热词超过 2000 个，请精简。')
-    identity = [str(source), source.stat().st_size, source.stat().st_mtime_ns, args.audio_track, MODEL]
-    suffix = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12]
-    folder = args.output_dir.expanduser().resolve() / (source.stem + '-' + suffix)
+    identity = task_identity(source, args.audio_track)
+    folder = args.output_dir.expanduser().resolve() / task_name(identity)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / '.run.lock').open('a') as lock:
         try:

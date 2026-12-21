@@ -9,7 +9,6 @@ $PythonW = Join-Path $Root 'python\pythonw.exe'
 $env:NOTES_TOOL_DIR = $Tool
 $env:NOTES_COMPONENT_ROOT = $Root
 $env:NOTES_AUTO_EXIT = '1'
-$Manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $Tool 'components-manifest.json') | ConvertFrom-Json
 
 function Test-Runtime {
     if (!(Test-Path -LiteralPath $Python) -or !(Test-Path -LiteralPath $PythonW)) { return $false }
@@ -71,22 +70,34 @@ if _tool and os.path.isfile(os.path.join(_tool, 'app.py')):
     }
 }
 
-function Start-Zhima {
+function Start-Jiezi {
     if (!$Launch) { $env:NOTES_START_PAGE = 'settings' }
-    Start-Process -FilePath $PythonW -WorkingDirectory $Tool -ArgumentList ('-X utf8 "' + (Join-Path $Tool 'app.py') + '"') | Out-Null
-    for ($i=0; $i -lt 8; $i++) {
+    $child = Start-Process -PassThru -FilePath $PythonW -WorkingDirectory $Tool -ArgumentList ('-X utf8 "' + (Join-Path $Tool 'app.py') + '"')
+    for ($i=0; $i -lt 20; $i++) {
         Start-Sleep -Milliseconds 750
         & $Python -X utf8 (Join-Path $Tool 'app.py') --check-running 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { return }
+        if ($child.HasExited) { break }
     }
-    throw '程序没有正常启动，请查看文件夹中的“界面日志.txt”。'
+    throw '程序没有正常启动，请查看 %LOCALAPPDATA%\JieziTingke\settings\界面日志.txt。'
 }
 
 try {
+    $manifestFile = Join-Path $Tool 'components-manifest.json'
+    if (!(Test-Path -LiteralPath $manifestFile -PathType Leaf)) {
+        throw '缺少 components-manifest.json。请完整解压 Windows 版后重试。'
+    }
+    $Manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestFile | ConvertFrom-Json
+    if ($Manifest.platform -ne 'windows-x64' -or !$Manifest.packages.python.filename) {
+        throw 'Windows 组件清单不完整，请重新解压。'
+    }
+    foreach ($name in 'app.py','app_ui.html','themes.css','component_manager.py','video_results.py') {
+        if (!(Test-Path -LiteralPath (Join-Path $Tool $name) -PathType Leaf)) { throw "缺少 $name，请完整解压 Windows 版。" }
+    }
     if (!(Test-Runtime)) { Install-BundledRuntime }
-    Start-Zhima
+    Start-Jiezi
     exit 0
 } catch {
-    [Windows.Forms.MessageBox]::Show($_.Exception.Message, '芝麻听课') | Out-Null
+    [Windows.Forms.MessageBox]::Show($_.Exception.Message, '芥子听课') | Out-Null
     exit 1
 }

@@ -15,18 +15,21 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
+import app_paths
+
 TOOL = Path(__file__).resolve().parent
 IDENTITY = hashlib.sha256(str(TOOL).encode()).hexdigest()[:16]
 if os.name == 'nt':
     # Windows：放在本人的 AppData\Local 下（只有本人能访问）；用英文目录名，避免 ffmpeg 读本地播放清单时遇到编码问题。
-    _LOCAL = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'ZhimaTingke'
-    _SESSION_ROOT, _CACHE_ROOT = _LOCAL / 'teaching', _LOCAL / 'cache'
+    _LOCAL = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    _SESSION = app_paths.app_path(_LOCAL, 'teaching', IDENTITY, windows=True)
+    _CACHE = app_paths.app_path(_LOCAL, 'cache', IDENTITY, windows=True)
 else:
-    _SESSION_ROOT = Path.home() / 'Library/Application Support/芝麻听课/教学网'
-    _CACHE_ROOT = Path.home() / 'Library/Caches/芝麻听课/教学网'
-SESSION_DIR = Path(os.environ.get('NOTES_TEACHING_SESSION_DIR') or _SESSION_ROOT / IDENTITY)
+    _SESSION = app_paths.session_dir('教学网', IDENTITY)
+    _CACHE = app_paths.app_path(Path.home() / 'Library/Caches', '教学网', IDENTITY)
+SESSION_DIR = Path(os.environ.get('NOTES_TEACHING_SESSION_DIR') or _SESSION)
 SESSION_FILE = SESSION_DIR / 'session.json'
-NEW_CACHE = Path(os.environ.get('NOTES_REPLAY_CACHE') or _CACHE_ROOT / IDENTITY)
+NEW_CACHE = Path(os.environ.get('NOTES_REPLAY_CACHE') or _CACHE)
 COURSE_ROOT = 'https://course.pku.edu.cn'
 MEDIA_API = 'https://yjapise.pku.edu.cn'
 LOGIN_URL = COURSE_ROOT + '/webapps/bb-sso-BBLEARN/login.html'

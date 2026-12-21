@@ -442,5 +442,3 @@ def export_source(api, course, lesson, output_dir, cache_root):
                     pass
     log('导出完成：' + str(output))
     return 'done'
-
-
